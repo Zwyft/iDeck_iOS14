@@ -42,6 +42,30 @@ jobs:
           newest=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
           xcodebuild -version
+      - name: Report the cache budget
+        # GitHub keeps one repository's caches in a fixed space (10 GiB by
+        # default) and deletes the least recently used cache when it overflows,
+        # so the job that restored it starts cold. This prints the live total.
+        # Budget with every cache filled: llvm 4.3 GiB (measured), wine-macos
+        # about 3, wine-arm64ec about 3, native libraries about 0.6, farm about
+        # 0.3, sccache 0.1 -- close to the limit, which is why the native cache
+        # holds only the linked archives and not the build trees.
+        continue-on-error: true
+        run: |
+          curl -s -H "Authorization: Bearer ${{ github.token }}" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/caches?per_page=100" \
+            -o "$RUNNER_TEMP/caches.json"
+          python3 - "$RUNNER_TEMP/caches.json" <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          total = 0
+          for c in d.get('actions_caches', []):
+              total += c['size_in_bytes']
+              print('%6.2f GiB  %s' % (c['size_in_bytes'] / 2**30, c['key'][:70]))
+          print('total %.2f GiB of the 10 GiB limit' % (total / 2**30))
+          if total > 8 * 2**30:
+              print('::warning::the caches are above 8 GiB; the next save can evict one')
+          PY
       - name: Restore the LLVM build trees
         id: cache
         uses: actions/cache@v4
@@ -192,14 +216,15 @@ jobs:
         # own finished stages, so a partial restore still saves time.
         uses: actions/cache@v4
         with:
+          # Only the files the link needs, not the build trees: the caches
+          # share GitHub's per-repository limit (see the budget step in llvm).
           path: |
             app/Madeira/lib*.a
-            FEX/build-ios
-            toolchains/gnutls-ios
-            toolchains/ffmpeg-ios
-            research/freetype
-            build/freetype-ios/build
-            build/rppairing-ios/target
+            FEX/build-ios/FEXCore/Source/*.a
+            FEX/build-ios/External/*/*.a
+            toolchains/gnutls-ios/lib
+            toolchains/ffmpeg-ios/lib
+            build/rppairing-ios/target/aarch64-apple-ios/release/*.a
           key: native-${{ runner.os }}-${{ hashFiles('submodule-shas.txt', 'build/gnutls-ios/**', 'build/ffmpeg/**', 'build/fex-ios/**', 'build/freetype-ios/**', 'build/rppairing-ios/**') }}
       - name: Restore the host Wine build tree
         # The configured tree is the slow part of this job; make is incremental
@@ -420,14 +445,25 @@ jobs:
           timeout 3000 bash build/wine-pe/build-ntdll.sh
           ls -l app/Madeira/arm64ec-windows/ntdll.dll
       - name: Build the ARM64EC PE DLL farm
-        # Wine's builtins for games, then kernel32, which the bundle check
-        # needs. Both share wine/build-arm64ec with the ntdll build.
+        # Only what the Steam client imports while it boots: the base Win32
+        # set, the CEF/D3D11 chain (d3dx11_43 with its VC++ 110 pair) and the
+        # few support modules CEF loads. The game extras the default list adds
+        # (old VC++ runtimes, D3DX9 and D3DX10, XAudio2/X3DAudio/XAPOFX, d2d1,
+        # wmvcore, winegstreamer, netprofm, avifil32, msvfw32) are not built.
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin:$PATH"
-          timeout 5400 bash build/wine-pe/build-modules.sh
-          timeout 1800 bash build/wine-pe/build-modules.sh kernel32
+          steam_modules="advapi32 bcrypt cfgmgr32 combase comctl32 comdlg32 crypt32 cryptsp
+            d3dcompiler_43 d3dcompiler_46 d3dcompiler_47 d3d9 d3dx11_43 dbghelp dnsapi dwmapi
+            dwrite gdi32 iphlpapi kernel32 kernelbase mpr msacm32 msctf msvcp110 msvcr110
+            msvcrt netapi32 nsi ole32 oleaut32 propsys psapi rpcrt4 secur32 setupapi shcore
+            shell32 shlwapi sspicli ucrtbase urlmon user32 userenv uxtheme version win32u
+            winhttp wininet winmm wldap32 ws2_32"
+          # shellcheck disable=SC2086 # the list is split on purpose
+          timeout 5400 bash build/wine-pe/build-modules.sh $steam_modules
           ls app/Madeira/arm64ec-windows/*.dll | wc -l
-          ls -l app/Madeira/arm64ec-windows/kernel32.dll
+          for dll in ntdll.dll kernel32.dll; do
+            [ -s "app/Madeira/arm64ec-windows/$dll" ] || { echo "::error::$dll was not built"; exit 1; }
+          done
       - name: Package the farm
         run: |
           tar -czf "$RUNNER_TEMP/pe-farm.tar.gz" app/Madeira/arm64ec-windows
