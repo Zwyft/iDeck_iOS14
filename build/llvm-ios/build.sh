@@ -51,16 +51,28 @@ echo "== host stage: llvm-tblgen =="
 mkdir -p "$HOST" "$IOS"
 cmake -S "$SRC/llvm" -B "$HOST" -DCMAKE_BUILD_TYPE=Release \
     -DLLVM_TARGETS_TO_BUILD= -DLLVM_ENABLE_PROJECTS= -DLLVM_INCLUDE_TESTS=OFF \
-    -DLLVM_ENABLE_ZLIB=OFF -DLLVM_BUILD_TOOLS=OFF
+    -DLLVM_ENABLE_ZLIB=OFF -DLLVM_BUILD_TOOLS=OFF \
+    -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_ENABLE_TERMINFO=OFF
 cmake --build "$HOST" --target llvm-tblgen -j "$JOBS"
 
 echo "== iOS stage: $TRIPLE =="
+# Three settings a cross build needs, each with its failure:
+#   CMAKE_MACOSX_BUNDLE=OFF  iOS makes every executable an app bundle, and
+#                            LLVM's install rule for llvm-tblgen then stops with
+#                            "no BUNDLE DESTINATION for MACOSX_BUNDLE executable".
+#   LLVM_ENABLE_TERMINFO=OFF LLVMSupport would find the SDK's curses and the app
+#                            link would fail on _setupterm.
+#   LLVM_INCLUDE_TOOLS=OFF   the remaining tools link with --gc-sections, which
+#                            Apple's ld refuses; airconv needs only libLLVM*.a.
 cmake -S "$SRC/llvm" -B "$IOS" -DCMAKE_SYSTEM_NAME=iOS \
     -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT=iphoneos \
     "-DCMAKE_OSX_DEPLOYMENT_TARGET=$MIN" -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_MACOSX_BUNDLE=OFF \
     "-DLLVM_HOST_TRIPLE=$TRIPLE" "-DLLVM_DEFAULT_TARGET_TRIPLE=$TRIPLE" \
     -DLLVM_TARGET_ARCH=host -DLLVM_TARGETS_TO_BUILD= -DLLVM_ENABLE_PROJECTS= \
-    -DLLVM_BUILD_TOOLS=OFF -DLLVM_INCLUDE_TESTS=OFF -DLLVM_ENABLE_ZLIB=OFF \
+    -DLLVM_BUILD_TOOLS=OFF -DLLVM_INCLUDE_TOOLS=OFF -DLLVM_BUILD_UTILS=OFF \
+    -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+    -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_TERMINFO=OFF \
     "-DLLVM_TABLEGEN=$HOST/bin/llvm-tblgen"
 cmake --build "$IOS" -j "$JOBS"
 
