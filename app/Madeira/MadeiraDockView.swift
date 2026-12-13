@@ -174,7 +174,7 @@ struct MadeiraDockView: View {
                     Text("Madeira Dock starts an installed Steam game through Valve's own Steam client, without the Steam desktop window. Valve's client signs in with your account and decides whether the game may run.")
                         .font(.footnote).ideckForeground(.secondary)
                 }
-                Section("Steam account") {
+                IDeckSection("Steam account") {
                     if let name = signIn.accountName {
                         IDeckLabeledContent("Signed in", value: name)
                     } else {
@@ -226,7 +226,7 @@ struct MadeiraDockView: View {
                     }
                 }
                 if let status = dock.status {
-                    Section("Dock status") { Text(status) }
+                    IDeckSection("Dock status") { Text(status) }
                 }
                 if let error = dock.error {
                     Section { Label(error, systemImage: "exclamationmark.triangle.fill").ideckForeground(.red) }

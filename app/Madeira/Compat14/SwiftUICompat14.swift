@@ -18,6 +18,77 @@ extension Color {
         .cyan
 #endif
     }
+    /// `.mint` arrived in iOS 15.
+    static var ideckMint: Color {
+#if IDECK_IOS14
+        Color(red: 0, green: 0.78, blue: 0.75)
+#else
+        .mint
+#endif
+    }
+    /// `.indigo` arrived in iOS 15.
+    static var ideckIndigo: Color {
+#if IDECK_IOS14
+        Color(red: 0.35, green: 0.34, blue: 0.84)
+#else
+        .indigo
+#endif
+    }
+    /// `.teal` arrived in iOS 15.
+    static var ideckTeal: Color {
+#if IDECK_IOS14
+        Color(red: 0.19, green: 0.69, blue: 0.78)
+#else
+        .teal
+#endif
+    }
+}
+
+/// A `Section` with a text title: the `Section(_:content:)` initialiser needs
+/// iOS 15, so the 14 build uses the header form instead.
+struct IDeckSection<Content: View>: View {
+    let title: String
+    let content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+#if IDECK_IOS14
+        Section(header: Text(title)) { content }
+#else
+        Section(title) { content }
+#endif
+    }
+}
+
+extension View {
+    /// `overlay(alignment:content:)` (iOS 15): the 14 build places the overlay
+    /// as content on top with the older `overlay(_:alignment:)` call.
+    func ideckOverlay<Overlay: View>(alignment: Alignment = .center, @ViewBuilder content: () -> Overlay) -> some View {
+#if IDECK_IOS14
+        overlay(content(), alignment: alignment)
+#else
+        overlay(alignment: alignment, content: content)
+#endif
+    }
+
+    /// `persistentSystemOverlays(_:)` (iOS 16): iPadOS 14 keeps the status bar
+    /// and home indicator the view around it already hides.
+    func ideckPersistentSystemOverlays(_ visibility: IDeckSystemOverlayVisibility) -> some View {
+#if IDECK_IOS14
+        self
+#else
+        persistentSystemOverlays(visibility == .hidden ? .hidden : .automatic)
+#endif
+    }
+}
+
+/// `Visibility` for `ideckPersistentSystemOverlays`.
+enum IDeckSystemOverlayVisibility {
+    case hidden, automatic
 }
 
 extension View {

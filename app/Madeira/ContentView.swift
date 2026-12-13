@@ -1311,8 +1311,12 @@ struct ContentView: View {
                 }
             }
             .toolbar {
-                if IDeckState.enabled && ideckAdvanced && !ideck.running {
-                    ToolbarItem(placement: .ideckLeading) { Button("iDeck") { ideckAdvanced = false } }
+                // A conditional ToolbarItem needs `buildIf` (iOS 16), so the
+                // condition sits inside the item instead.
+                ToolbarItem(placement: .ideckLeading) {
+                    if IDeckState.enabled && ideckAdvanced && !ideck.running {
+                        Button("iDeck") { ideckAdvanced = false }
+                    }
                 }
             }
             .navigationTitle(IDeckState.enabled ? "iDeck" : "Madeira")
@@ -1483,7 +1487,7 @@ struct ContentView: View {
             // ml1157: landscape is the desktop, edge to edge -- no status bar
             // over its top rows, and the home indicator fades out.
             .statusBarHidden(landscape)
-            .persistentSystemOverlays(landscape ? .hidden : .automatic)
+            .ideckPersistentSystemOverlays(landscape ? .hidden : .automatic)
             // The landscape controls window re-frames to the rotated scene.
             .ideckOnChange(of: landscape) { _ in TouchControlsHost.attach() }
         }
@@ -2093,7 +2097,7 @@ struct ContentView: View {
                     runWineFullSequence()
                 }
                 .ideckProminentButton()
-                .ideckTint(.mint)
+                .ideckTint(.ideckMint)
 
                 // ml741: Stray (UE4). Launch the shipping binary DIRECTLY rather
                 // than Stray.exe -- the launcher builds its child's command line
@@ -2149,7 +2153,7 @@ struct ContentView: View {
                     runWineFullSequence()
                 }
                 .ideckProminentButton()
-                .ideckTint(.mint)
+                .ideckTint(.ideckMint)
 
                 Button("Thumper (standalone)") {
                     // Game lives at Documents/wine/drive_c/Program Files/Thumper/
@@ -2187,7 +2191,7 @@ struct ContentView: View {
                     runWineFullSequence()
                 }
                 .ideckProminentButton()
-                .ideckTint(.indigo)
+                .ideckTint(.ideckIndigo)
 
                 Button("D3D12 M2 ABI") {
                     setenv("MADEIRA_EXE", "d3d12-m2-x64.exe", 1)
@@ -2196,7 +2200,7 @@ struct ContentView: View {
                     runWineFullSequence()
                 }
                 .ideckProminentButton()
-                .ideckTint(.teal)
+                .ideckTint(.ideckTeal)
 
                 // ml731c: one-second check of the Windows clock contract
                 // (GetTickCount64 / system time / unbiased interrupt time /
@@ -2212,7 +2216,7 @@ struct ContentView: View {
                     runWineFullSequence()
                 }
                 .ideckProminentButton()
-                .ideckTint(.teal)
+                .ideckTint(.ideckTeal)
 
                 // ml1131: per-call cost of the imports the game's critical threads
                 // live in (GetLastError, QPC, SetEvent, critical sections, heap,
@@ -2225,7 +2229,7 @@ struct ContentView: View {
                     runWineFullSequence()
                 }
                 .ideckProminentButton()
-                .ideckTint(.teal)
+                .ideckTint(.ideckTeal)
 
                 Button("arm64 DX11 cube") {
                     runTriangleTest()
@@ -2245,7 +2249,7 @@ struct ContentView: View {
                     showFrontendRestart = true
                 }
                 .ideckBorderedButton()
-                .ideckTint(.indigo)
+                .ideckTint(.ideckIndigo)
             }
             .padding()
         }
@@ -3938,7 +3942,7 @@ struct SetupGuideView: View {
     var body: some View {
         IDeckNavigationStack {   /* ml658: see the note on the main body */
             List {
-                Section("Requirements") {
+                IDeckSection("Requirements") {
                     guideRow(
                         icon: "cpu",
                         title: "JIT Compilation",
@@ -3956,7 +3960,7 @@ struct SetupGuideView: View {
                     )
                 }
 
-                Section("Setup Steps") {
+                IDeckSection("Setup Steps") {
                     stepRow(number: 1, text: "Install Madeira via SideStore or Xcode")
                     stepRow(number: 2, text: "Install GetMoreRam and run it to inject memory entitlements into your App ID")
                     stepRow(number: 3, text: "Reinstall Madeira with the same IPA to apply injected entitlements")
@@ -3964,7 +3968,7 @@ struct SetupGuideView: View {
                     stepRow(number: 5, text: "Launch Madeira and tap 'Test JIT' to verify")
                 }
 
-                Section("About") {
+                IDeckSection("About") {
                     Text("Madeira is a proof-of-concept for running x86 Windows games on iOS using FEX-Emu, Wine, and Metal-based graphics translation.")
                         .font(.caption)
                         .foregroundColor(.secondary)
@@ -4548,7 +4552,7 @@ extension View {
     @ViewBuilder func glassFace(_ g: GlassShape) -> some View {
         if #available(iOS 26.0, *) {
             if let tint = g.tint {
-                self.glassEffect(.regular.ideckTint(tint.opacity(0.55)), in: g.shape)
+                self.glassEffect(.regular.tint(tint.opacity(0.55)), in: g.shape)
             } else {
                 self.glassEffect(.regular, in: g.shape)
             }
@@ -4699,7 +4703,7 @@ struct TouchControlButton: View {
         // glass control animated its press; the state change now applies at once.
         // ml646: the springy knob, same curve as the portrait pad overlay.
         .animation(.spring(response: 0.22, dampingFraction: 0.58), value: stickDir)
-        .overlay(alignment: .topTrailing) {
+        .ideckOverlay(alignment: .topTrailing) {
             if isSelected {
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()

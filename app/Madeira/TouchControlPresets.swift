@@ -546,7 +546,7 @@ struct ControlLayoutMenu: View {
 
     private var menu: some View {
         Menu {
-            Section("Controller layout") {
+            IDeckSection("Controller layout") {
                 ForEach(presets.available) { p in
                     Button { request(.load(p.id)) } label: {
                         if m.layoutID == p.id { Label(p.name, systemImage: "checkmark") }

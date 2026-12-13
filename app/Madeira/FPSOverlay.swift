@@ -68,7 +68,13 @@ final class ProMotionIntent {
             // clamps the whole range away (a 60Hz device asked for min 60 /
             // max 120 gets nothing useful).
             let lo = Float(min(60, maxHz))
+#if IDECK_IOS14
+            // iPadOS 14 has no preferredFrameRateRange; the link runs at the
+            // display's own rate.
+            _ = lo
+#else
             l.preferredFrameRateRange = CAFrameRateRange(minimum: lo, maximum: want, preferred: want)
+#endif
             l.add(to: .main, forMode: .common)
             link = l
             activeMax = want

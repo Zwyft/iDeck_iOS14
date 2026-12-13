@@ -895,7 +895,7 @@ struct SteamGameSheet: View {
                             )
                     }
                     if let download = steam.downloads[appID] {
-                        Section("Download") {
+                        IDeckSection("Download") {
                             SteamDownloadStatus(download: download)
                             IDeckDestructiveButton("Cancel download") { confirmCancel = true }
                             if case .failed = download.state {

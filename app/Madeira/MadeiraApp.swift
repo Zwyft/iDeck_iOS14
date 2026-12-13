@@ -24,6 +24,10 @@ enum GameSessionOrientation {
         locked = enabled
         MadeiraAppDelegate.orientationMask = enabled ? .landscape : .allButUpsideDown
         guard enabled || wasLocked else { return }
+#if IDECK_IOS14
+        // iPadOS 14 rotates through the app delegate's mask set above: the
+        // per-scene interface-orientation update needs iOS 16.
+#else
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes where scene.activationState == .foregroundActive {
             for window in scene.windows {
                 window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
@@ -32,6 +36,7 @@ enum GameSessionOrientation {
                 LogStore.shared.log("[orientation] rotation request failed: \(error.localizedDescription)")
             }
         }
+#endif
     }
 }
 

@@ -2640,7 +2640,7 @@ struct LibraryView: View {
         // which iOS 26 draws as a Liquid Glass morph between the two.
         .navigationTitle("")
 #if IDECK_IOS14
-        .overlay(alignment: .bottom) { controllerHint.padding(.bottom, 8) }
+        .ideckOverlay(alignment: .bottom) { controllerHint.padding(.bottom, 8) }
 #else
         .safeAreaInset(edge: .bottom) { controllerHint }
 #endif
@@ -2737,7 +2737,7 @@ struct LibraryView: View {
                 } header: { Text("Diagnostics") }
             }
             if settingsShow("pointer", "mouse", "cursor", "touch", "trackpad", "sensitivity") {
-                Section("Pointer") { LibraryPointerSettings() }
+                IDeckSection("Pointer") { LibraryPointerSettings() }
             }
             if MadeiraConfig.flag("MADEIRA_RUNTIME_SETTINGS") {
                 if settingsShow("display", "refresh", "rate", "ProMotion", "120 Hz") { DisplayRateSettings() }
@@ -3156,12 +3156,12 @@ struct LibraryDetail: View {
                         .listRowBackground(
                             artwork(backdrop: true).blur(radius: 4)
                                 .overlay(Color.ideckUI(.secondarySystemGroupedBackground).opacity(0.48))
-                                .overlay(alignment: .bottom) {
+                                .ideckOverlay(alignment: .bottom) {
                                     LinearGradient(colors: [.clear, Color.ideckUI(.secondarySystemGroupedBackground)], startPoint: .top, endPoint: .bottom).frame(height: 70)
                                 }.clipped()
                         )
                 }
-                if entry.desktop != true { Section("Library details") {
+                if entry.desktop != true { IDeckSection("Library details") {
                     TextField("Title", text: $entry.title)
                     IDeckSystemImageButton("Find on Steam", systemImage: "magnifyingglass") { findCover = true }
                     IDeckSystemImageButton("Choose cover image", systemImage: "photo") { importCover = true }
@@ -3298,7 +3298,7 @@ struct LibraryDetail: View {
                 } header: { Text("Compatibility & performance") } footer: {
                     Text("Reduced-precision x87 can make older games faster at some cost in accuracy; it is off by default. Turn on AVX and AVX2 (off by default, 64-bit games) when a game built for AVX processors quits at start with an illegal instruction (c000001d); FEX then emulates AVX, which is slower. Report an NVIDIA GPU is for games that stop with \"no graphics card\" or \"failed to get GPU driver info\". Wine's C++ runtime replaces Microsoft's concrt140/msvcp140_* for a game that crashes right after loading them. With Fastsync, fast synchronization (on by default) handles events without a server round trip, and fast semaphore waits (off by default) does the same for semaphores. Settings apply to the next launch; a precision change may still require restarting Madeira.")
                 }
-                Section("On screen") {
+                IDeckSection("On screen") {
                     Toggle("Performance overlay", isOn: $entry.performance)
                     Toggle("Live logs", isOn: $entry.liveLogs)
                     Toggle("Touch controls", isOn: $entry.touchControls)
@@ -3371,7 +3371,7 @@ struct LibraryDetail: View {
                              : "Valve's client starts the game's default Steam launch option from this folder.")
                     }
                 } else if entry.desktop != true {
-                    Section("Executable") { Text(entry.windowsPath).font(.system(.caption, design: .monospaced)).ideckTextSelection() }
+                    IDeckSection("Executable") { Text(entry.windowsPath).font(.system(.caption, design: .monospaced)).ideckTextSelection() }
                     Section { IDeckDestructiveButton("Remove from library") { remove = true } }
                 }
                 // madeira-bcd: always last, for every entry, the Desktop too (GameRecommendationsApply.swift).
@@ -3524,7 +3524,7 @@ struct ControllerBindsPage: View {
             }
         }
         if effective("RS").stickKeys == nil {
-            Section("Right stick as mouse") {
+            IDeckSection("Right stick as mouse") {
                 IDeckLabeledContent("Vertical speed") {
                     HStack {
                         Slider(value: Binding(get: { mouseVertical ?? 1 }, set: { mouseVertical = abs($0 - 1) < 0.01 ? nil : $0 }), in: 0.25...1.5, step: 0.05)
