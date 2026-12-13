@@ -32,6 +32,14 @@ if [[ ! -f "$PREFIX/.update-timestamp" ]]; then
     echo "error: wineboot did not produce .update-timestamp" >&2
     exit 1
 fi
+# Without these two files there is no registry, and the app installs but cannot
+# start any Windows program.
+for reg in system.reg user.reg; do
+    if [[ ! -s "$PREFIX/$reg" ]]; then
+        echo "error: wineboot produced no $reg in $PREFIX" >&2
+        exit 1
+    fi
+done
 
 echo "==> Normalizing build-host username to 'madeira'"
 # Wine bakes $USER into drive_c/users/$USER and references it from .reg files.

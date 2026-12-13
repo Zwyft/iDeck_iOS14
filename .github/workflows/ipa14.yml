@@ -126,6 +126,7 @@ jobs:
         with:
           path: |
             app/Madeira/lib*.a
+            app/Madeira/arm64ec-windows
             FEX/build-ios
             toolchains/gnutls-ios
             toolchains/ffmpeg-ios
@@ -239,6 +240,22 @@ jobs:
           bash build/ntdll-unix/build.sh
           bash build/wineserver/build.sh
           bash build/win32u-unix/build.sh
+      - name: Build the ARM64EC PE ntdll
+        # The repository carries no ntdll.dll for the farm, so build it here.
+        # The script also pads the image and writes it into the farm.
+        run: |
+          export PATH="$GITHUB_WORKSPACE/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin:$PATH"
+          timeout 2700 bash build/wine-pe/build-ntdll.sh
+          ls -l app/Madeira/arm64ec-windows/ntdll.dll
+      - name: Build the ARM64EC PE DLL farm
+        # Wine's builtins for games, then kernel32, which the bundle check
+        # needs. Both share wine/build-arm64ec with the ntdll build.
+        run: |
+          export PATH="$GITHUB_WORKSPACE/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin:$PATH"
+          timeout 5400 bash build/wine-pe/build-modules.sh
+          timeout 1800 bash build/wine-pe/build-modules.sh kernel32
+          ls app/Madeira/arm64ec-windows/*.dll | wc -l
+          ls -l app/Madeira/arm64ec-windows/kernel32.dll
       - name: Build the Wine prefix snapshot
         # tools/build-prefix-snapshot.sh runs wineboot on a host Wine. Use the
         # one this job built in wine/build-macos, so the prefix comes from the
@@ -252,8 +269,9 @@ jobs:
           "$WINE_BIN" --version || echo "::warning::the host Wine did not answer --version"
           timeout 1200 env WINE="$WINE_BIN" WINEBOOT="$RUNNER_TEMP/wineboot" \
             bash tools/build-prefix-snapshot.sh
+          tar -tzf app/Madeira/prefix-template.tar.gz | grep -qE '(^|/)system\.reg$' \
+            || { echo "::error::the prefix snapshot has no system.reg"; exit 1; }
           ls -lh app/Madeira/prefix-template.tar.gz
-          tar -tzf app/Madeira/prefix-template.tar.gz | head -5
       - name: Show sccache statistics
         run: sccache --show-stats || true
       - name: Check every archive the app links exists
@@ -272,6 +290,7 @@ jobs:
           tar -czf "$RUNNER_TEMP/native-libs.tar.gz" \
             app/Madeira/*.a \
             app/Madeira/prefix-template.tar.gz \
+            app/Madeira/arm64ec-windows \
             FEX/build-ios/FEXCore/Source/*.a \
             FEX/build-ios/External/fmt/libfmt.a \
             FEX/build-ios/External/cephes/libcephes_128bit.a \
