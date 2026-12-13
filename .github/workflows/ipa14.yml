@@ -10,13 +10,9 @@ name: iPadOS 14 IPA
 #   native - every other archive, plus the Wine unix libs
 #   app    - the Xcode link, then tools/package-ipa.py
 on:
-  # On demand, or when this file changes. A push to app/Madeira or build also
-  # starts "iPadOS 14 target", and running both would build the same commit
-  # twice; this one takes hours, so the user starts it when they want an IPA.
+  # Manual only. A push starts "iPadOS 14 target" (the compile check); this
+  # workflow takes hours and starts from the Actions page: Run workflow.
   workflow_dispatch:
-  push:
-    paths:
-      - .github/workflows/ipa14.yml
 permissions:
   contents: read
 concurrency:
@@ -116,6 +112,33 @@ jobs:
         run: |
           git submodule update --init --recursive FEX wine dxmt
           git submodule status
+      - name: Restore the native build outputs
+        # A retry then skips the finished libraries. Each script also skips its
+        # own finished stages, so a partial restore still saves time.
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/Madeira/lib*.a
+            FEX/build-ios
+            toolchains/gnutls-ios
+            toolchains/ffmpeg-ios
+            research/freetype
+            build/freetype-ios/build
+            build/rppairing-ios/target
+          key: native-${{ runner.os }}-${{ hashFiles('build/gnutls-ios/**', 'build/ffmpeg/**', 'build/fex-ios/**', 'build/freetype-ios/**', 'build/rppairing-ios/**') }}
+          restore-keys: |
+            native-${{ runner.os }}-
+      - name: Restore the Wine build trees
+        # The configured Wine trees are the slow part of this job; make is
+        # incremental on top of them.
+        uses: actions/cache@v4
+        with:
+          path: |
+            wine/build-macos
+            wine/build-arm64ec
+          key: wine-macos-${{ hashFiles('build/ntdll-unix/**', 'build/wineserver/**', 'build/win32u-unix/**') }}
+          restore-keys: |
+            wine-macos-
       - name: Install the build tools that are missing
         # The runner image already carries cmake, ninja, pkg-config, autoconf
         # and flex. Two things need care:
@@ -204,6 +227,21 @@ jobs:
           bash build/ntdll-unix/build.sh
           bash build/wineserver/build.sh
           bash build/win32u-unix/build.sh
+      - name: Build the Wine prefix snapshot
+        # tools/build-prefix-snapshot.sh runs wineboot on a host Wine. Use the
+        # one this job built in wine/build-macos, so the prefix comes from the
+        # same Wine the app ships. The app extracts it on first launch.
+        run: |
+          WINE_BIN="$GITHUB_WORKSPACE/wine/build-macos/wine"
+          [ -x "$WINE_BIN" ] || { echo "::error::the host Wine was not built"; exit 1; }
+          printf '#!/bin/sh\nexec "%s" wineboot "$@"\n' "$WINE_BIN" > "$RUNNER_TEMP/wineboot"
+          chmod +x "$RUNNER_TEMP/wineboot"
+          export WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml,winemenubuilder.exe="
+          "$WINE_BIN" --version || echo "::warning::the host Wine did not answer --version"
+          timeout 1200 env WINE="$WINE_BIN" WINEBOOT="$RUNNER_TEMP/wineboot" \
+            bash tools/build-prefix-snapshot.sh
+          ls -lh app/Madeira/prefix-template.tar.gz
+          tar -tzf app/Madeira/prefix-template.tar.gz | head -5
       - name: Show sccache statistics
         run: sccache --show-stats || true
       - name: Check every archive the app links exists
@@ -221,6 +259,7 @@ jobs:
         run: |
           tar -czf "$RUNNER_TEMP/native-libs.tar.gz" \
             app/Madeira/*.a \
+            app/Madeira/prefix-template.tar.gz \
             FEX/build-ios/FEXCore/Source/*.a \
             FEX/build-ios/External/fmt/libfmt.a \
             FEX/build-ios/External/cephes/libcephes_128bit.a \
@@ -327,15 +366,15 @@ jobs:
           done
           ls app/Madeira/x86_64-vcruntime/*.dll | wc -l
       - name: Create the remaining bundle resources
-        # Steam64Compatibility needs Valve's client files and the prefix needs a
-        # host wineboot; this build ships empty folders, which the app accepts.
+        # The Wine prefix comes from the native job's artifact. Only the two
+        # folders that need Valve's or Microsoft's files are stand-ins.
         run: |
+          ls -lh app/Madeira/prefix-template.tar.gz
+          tar -tzf app/Madeira/prefix-template.tar.gz | head -5
           for d in Steam64Compatibility aarch64-windows; do
             mkdir -p "app/Madeira/$d"
             touch "app/Madeira/$d/.keep"
           done
-          mkdir -p "$RUNNER_TEMP/empty-prefix"
-          tar -czf app/Madeira/prefix-template.tar.gz -C "$RUNNER_TEMP/empty-prefix" .
       - name: Link Madeira-iPad14
         run: |
           xcodebuild -project app/Madeira.xcodeproj \
