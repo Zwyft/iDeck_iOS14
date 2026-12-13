@@ -453,10 +453,10 @@ Done in this checkout:
   `build/fex-ios` and `build/freetype-ios` now read their own CMake cache the
   same way, so `MADEIRA_IOS_MIN=14.4` cannot reuse a 17.0 tree. Remove the
   cache folder to change a target.
-- The `native-14` job in `.github/workflows/ipad14-target.yml` runs on macOS
+- The `native-14` workflow (`.github/workflows/native-14.yml`) runs on macOS
   and builds `build/freetype-ios` and `build/fex-ios` at 14.4. It then reads
   the target back from both caches and checks that a 17.0 run stops on the
-  guard. It has not run yet.
+  guard. It is separate from the app build so a push cannot cancel it.
 - Scan of `wine/`, `FEX/` and `dxmt/` for newer-OS use: no
   `API_AVAILABLE(ios(15…` and no `@available(iOS 15…` to port. The only guard
   is dxmt's MetalFX frame interpolator (`@available(iOS 26.0)`,

@@ -666,7 +666,7 @@ struct OnboardingView: View {
                 case .downloading(let f), .installing(let f):
                     VStack(alignment: .leading, spacing: 8) {
                         ProgressView(value: f)
-                        Text(mono.status).font(.subheadline).ideckForeground(.secondary).monospacedDigit()
+                        Text(mono.status).font(.subheadline).ideckForeground(.secondary).ideckMonospacedDigit()
                     }
                 case .idle:
                     if let error = mono.error {

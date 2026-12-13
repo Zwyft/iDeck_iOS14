@@ -828,7 +828,7 @@ struct SteamDownloadStatus: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ProgressView(value: download.progress.fraction)
-            Text(caption).font(.caption).ideckForeground(.secondary).monospacedDigit()
+            Text(caption).font(.caption).ideckForeground(.secondary).ideckMonospacedDigit()
         }
     }
     private var caption: String {
