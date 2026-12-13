@@ -3180,7 +3180,7 @@ struct LibraryDetail: View {
                     let metalFX = ResolutionChoices.metalFX(in: groups)
                     Picker("Resolution", selection: $entry.resolution) {
                         ForEach(groups, id: \.title) { group in
-                            Section(group.title) {
+                            IDeckSection(group.title) {
                                 ForEach(group.choices, id: \.value) { Text($0.label).tag($0.value) }
                             }
                         }

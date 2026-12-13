@@ -3836,7 +3836,7 @@ struct ContentView: View {
         }
         return Menu {
             ForEach(groups, id: \.title) { group in
-                Section(group.title) { ForEach(group.choices, id: \.value) { pick($0) } }
+                IDeckSection(group.title) { ForEach(group.choices, id: \.value) { pick($0) } }
             }
             if let custom { pick(custom) }
         } label: {

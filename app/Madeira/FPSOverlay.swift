@@ -338,7 +338,7 @@ struct FPSOverlay: View {
     private var pillColor: Color {
         switch vsyncMode {
         case 1: return .ideckCyan
-        case 3, 4: return .indigo
+        case 3, 4: return .ideckIndigo
         case 0: return .pink
         default: return .orange
         }

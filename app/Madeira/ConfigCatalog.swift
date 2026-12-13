@@ -83,7 +83,7 @@ struct AllSettingsView: View {
                         $0.category == category && !RuntimeMemorySyncSettings.featuredKeys.contains($0.key) && matches($0)
                     }
                     if !options.isEmpty {
-                        Section(category) {
+                        IDeckSection(category) {
                             ForEach(options) { ConfigOptionRow(option: $0, value: binding($0.key)) }
                         }
                     }
