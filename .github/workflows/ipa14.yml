@@ -118,24 +118,36 @@ jobs:
           git submodule status
       - name: Install the build tools that are missing
         # The runner image already carries cmake, ninja, pkg-config, autoconf
-        # and a bison 3. Only a missing one is installed, each with a time
-        # limit, so a source build cannot stall the job.
+        # and flex. Two things need care:
+        #  - each install has a time limit, so a source build cannot stall;
+        #  - Homebrew's bison is keg-only: it never lands in /usr/bin, so its
+        #    own bin directory must go on PATH or the 2.3 that macOS ships wins
+        #    and Wine's configure stops with "bison is recent enough... no".
         run: |
           need=()
           command -v cmake >/dev/null || need+=(cmake)
           command -v ninja >/dev/null || need+=(ninja)
           command -v pkg-config >/dev/null || need+=(pkg-config)
           command -v autoconf >/dev/null || need+=(autoconf)
-          if ! bison --version 2>/dev/null | head -1 | grep -qE ' (3|[4-9]|[1-9][0-9])\.'; then need+=(bison); fi
           command -v flex >/dev/null || need+=(flex)
+          if ! bison --version 2>/dev/null | head -1 | grep -qE ' (3|[4-9]|[1-9][0-9])\.'; then need+=(bison); fi
           echo "to install: ${need[*]:-nothing}"
           for formula in ${need[@]+${need[@]}}; do
             timeout 900 brew install "$formula" || echo "::warning::brew install $formula did not finish in 15 minutes"
           done
+          bison_prefix=$(brew --prefix bison 2>/dev/null || true)
+          if [ -n "$bison_prefix" ] && [ -x "$bison_prefix/bin/bison" ]; then
+            echo "$bison_prefix/bin" >> "$GITHUB_PATH"
+            export PATH="$bison_prefix/bin:$PATH"
+          fi
           cmake --version | head -1
           ninja --version
           pkg-config --version
           bison --version | head -1
+          if ! bison --version | head -1 | grep -qE ' (3|[4-9]|[1-9][0-9])\.'; then
+            echo "::error::Wine's configure needs bison 3 or newer, and only this is on PATH: $(bison --version | head -1)"
+            exit 1
+          fi
       - name: Install the pinned llvm-mingw toolchain
         # Wine's arm64ec configure needs its bare-metal clang and strip.
         run: |
