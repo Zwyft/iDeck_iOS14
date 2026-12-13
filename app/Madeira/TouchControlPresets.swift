@@ -505,36 +505,43 @@ struct ControlLayoutMenu: View {
     var body: some View {
         Group {
             if style == .row {
-                LabeledContent("Controller layout") { menu }
+                IDeckLabeledContent("Controller layout") { menu }
             } else {
                 menu
             }
         }
-        .alert("Keep the current controls?", isPresented: shown($pending)) {
-            if !presets.readOnly {
-                Button("Keep as \u{201C}\(presets.store.nextCustomName())\u{201D}") {
-                    let choice = pending
-                    pending = nil
-                    presets.keepCurrent()
-                    perform(choice)
-                }
-            }
-            Button("Replace", role: .destructive) {
+        .ideckAlert("Keep the current controls?", isPresented: shown($pending),
+                    message: "The controls on screen are not saved in a layout.",
+                    actions: keepActions)
+        .ideckAlert("Delete \u{201C}\(confirmDelete?.name ?? "")\u{201D}?",
+                    isPresented: shown($confirmDelete),
+                    actions: [
+                        .init("Delete", role: .destructive) {
+                            if let p = confirmDelete, presets.delete(p.id) { didChoose?(false) }
+                            confirmDelete = nil
+                        },
+                        .init("Cancel", role: .cancel) { confirmDelete = nil },
+                    ])
+    }
+
+    /// The buttons of "Keep the current controls?".
+    private var keepActions: [IDeckDialogAction] {
+        var actions: [IDeckDialogAction] = []
+        if !presets.readOnly {
+            actions.append(.init("Keep as \u{201C}\(presets.store.nextCustomName())\u{201D}") {
                 let choice = pending
                 pending = nil
+                presets.keepCurrent()
                 perform(choice)
-            }
-            Button("Cancel", role: .cancel) { pending = nil }
-        } message: {
-            Text("The controls on screen are not saved in a layout.")
+            })
         }
-        .alert("Delete \u{201C}\(confirmDelete?.name ?? "")\u{201D}?", isPresented: shown($confirmDelete)) {
-            Button("Delete", role: .destructive) {
-                if let p = confirmDelete, presets.delete(p.id) { didChoose?(false) }
-                confirmDelete = nil
-            }
-            Button("Cancel", role: .cancel) { confirmDelete = nil }
-        }
+        actions.append(.init("Replace", role: .destructive) {
+            let choice = pending
+            pending = nil
+            perform(choice)
+        })
+        actions.append(.init("Cancel", role: .cancel) { pending = nil })
+        return actions
     }
 
     private var menu: some View {
@@ -549,11 +556,13 @@ struct ControlLayoutMenu: View {
                 }
             }
             if !presets.readOnly {
-                Button("Create new layout", systemImage: "plus") { request(.create) }
+                IDeckSystemImageButton("Create new layout", systemImage: "plus") { request(.create) }
             }
             if let a = presets.active, !ControlPresetStore.isBuiltIn(a.id), !presets.readOnly {
-                Button("Delete \u{201C}\(a.name)\u{201D}", systemImage: "trash", role: .destructive) {
+                IDeckDestructiveButton {
                     confirmDelete = a
+                } label: {
+                    Label("Delete \u{201C}\(a.name)\u{201D}", systemImage: "trash")
                 }
             }
         } label: {
@@ -562,7 +571,7 @@ struct ControlLayoutMenu: View {
                 // Same look as the overlay's glass buttons; stroke glyph only.
                 Image(systemName: "square.stack.3d.up")
                     .font(.system(size: 18, weight: .regular))
-                    .foregroundStyle(.white)
+                    .ideckForeground(.white)
                     .frame(width: 44, height: 44)
                     .background(GlassShape(circle: true))
             case .row:

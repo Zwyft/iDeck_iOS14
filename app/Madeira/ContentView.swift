@@ -954,7 +954,7 @@ struct JoystickFace: View {
                         .padding(d * 0.075)
                         .opacity(expanded ? 0 : 1)
                 )
-                .overlay {
+                .ideckOverlay {
                     // Dark on the white knob, inside its rim: it reads at rest and
                     // follows the knob when the stick is deflected.
                     if let g = glyph, expanded {
@@ -1046,7 +1046,7 @@ struct JoystickKeyView: View {
             .frame(width: 34, height: 30)
             .background(Color.white.opacity(held ? 0.30 : 0.15))
             .cornerRadius(6)
-            .overlay { if !hosted { JoystickFace(held: false, dir: -1) } }
+            .ideckOverlay { if !hosted { JoystickFace(held: false, dir: -1) } }
             .background(
                 GeometryReader { geo in
                     Color.clear.onAppear {
@@ -1059,7 +1059,7 @@ struct JoystickKeyView: View {
                             hosted = true
                         }
                     }
-                    .onChange(of: geo.frame(in: .global)) { _, f in
+                    .ideckOnChange(of: geo.frame(in: .global)) { f in
                         center = CGPoint(x: f.midX, y: f.midY)
                         JoystickPadState.shared.center = center
                     }
@@ -1293,7 +1293,7 @@ struct ContentView: View {
          * NavigationStack is single-column on every device. Safe here: there are
          * no NavigationLinks anywhere in the app, so nothing depended on the
          * two-column selection behaviour. */
-        NavigationStack {
+        IDeckNavigationStack {
             Group {
                 if IDeckState.enabled && ideck.running {
                     sessionBody.navigationBarHidden(true)
@@ -1312,62 +1312,53 @@ struct ContentView: View {
             }
             .toolbar {
                 if IDeckState.enabled && ideckAdvanced && !ideck.running {
-                    ToolbarItem(placement: .topBarLeading) { Button("iDeck") { ideckAdvanced = false } }
+                    ToolbarItem(placement: .ideckLeading) { Button("iDeck") { ideckAdvanced = false } }
                 }
             }
             .navigationTitle(IDeckState.enabled ? "iDeck" : "Madeira")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.regularMaterial, for: .navigationBar)
             // The library keeps a material bar only before iOS 26. From iOS 26 the
             // system draws its soft scroll edge effect instead: content scrolls
             // under the title, the buttons and the search field behind a
             // progressive blur (as in the App Store), with no hard edge.
-            .toolbarBackground(library.enabled && !Self.systemScrollEdge ? .visible : .automatic, for: .navigationBar)
+            .ideckNavigationBarBackground(.regular, visible: library.enabled && !Self.systemScrollEdge)
             // Confirmed launch/preflight failures only. Observed child failures
             // are nonmodal diagnostics in iDeck options, not a global alert.
-            .alert("Steam startup failed", isPresented: Binding(get: { ideck.startupFailure != nil }, set: { if !$0 { ideck.startupFailure = nil } })) {
-                Button("OK", role: .cancel) { ideck.startupFailure = nil }
-            } message: { Text(ideck.startupFailure ?? "") }
-            .alert("Restart Madeira", isPresented: Binding(get: { library.restartNotice != nil },
-                                                            set: { if !$0 { library.restartNotice = nil } })) {
-                Button("Close Madeira") {
-                    LogStore.shared.log("[session-once] closed by the user for a restart")
-                    exit(0)
-                }
-                Button("Later", role: .cancel) { library.restartNotice = nil }
-            } message: { Text(library.restartNotice ?? "") }
+            .ideckAlert("Steam startup failed",
+                        isPresented: Binding(get: { ideck.startupFailure != nil }, set: { if !$0 { ideck.startupFailure = nil } }),
+                        message: ideck.startupFailure ?? "",
+                        actions: [.init("OK", role: .cancel) { ideck.startupFailure = nil }])
+            .ideckAlert("Restart Madeira",
+                        isPresented: Binding(get: { library.restartNotice != nil },
+                                             set: { if !$0 { library.restartNotice = nil } }),
+                        message: library.restartNotice ?? "",
+                        actions: [
+                            .init("Close Madeira") {
+                                LogStore.shared.log("[session-once] closed by the user for a restart")
+                                exit(0)
+                            },
+                            .init("Later", role: .cancel) { library.restartNotice = nil },
+                        ])
             // CS_DEBUGGED without a debugger (JIT enabled outside Madeira): offer Madeira's own request.
-            .alert("Enable JIT", isPresented: Binding(get: { library.jitNotice != nil },
-                                                      set: { if !$0 { library.jitNotice = nil } })) {
-                Button("Enable JIT") { library.jitNotice = nil; enableJIT() }
-                Button("Later", role: .cancel) { library.jitNotice = nil }
-            } message: { Text(library.jitNotice ?? "") }
+            .ideckAlert("Enable JIT",
+                        isPresented: Binding(get: { library.jitNotice != nil },
+                                             set: { if !$0 { library.jitNotice = nil } }),
+                        message: library.jitNotice ?? "",
+                        actions: [
+                            .init("Enable JIT") { library.jitNotice = nil; enableJIT() },
+                            .init("Later", role: .cancel) { library.jitNotice = nil },
+                        ])
             .sheet(isPresented: $jitCoordinator.showSetup) { JITSetupView() }
             // A Steam game's saves may not be the latest (cloudClear).
-            .alert(library.cloudNotice?.title ?? "Steam Cloud", isPresented: Binding(get: { library.cloudNotice != nil },
-                                                                                     set: { if !$0 { library.cloudNotice = nil } })) {
-                if let notice = library.cloudNotice {
-                    switch notice.kind {
-                    case .syncing: Button("Wait and sync") { library.cloudNotice = nil; cloudWait(notice.appID) }
-                    case .unchecked: Button("Try again") { library.cloudNotice = nil; cloudWait(notice.appID) }
-                    case .conflict:
-                        Button("Choose") {
-                            library.cloudNotice = nil; library.cloudRetry = nil
-                            library.showDetail = library.entries.first { $0.steamAppID == notice.appID }?.id
-                        }
-                    }
-                    Button("Launch anyway") {
-                        LogStore.shared.log("[steam-cloud] app=\(notice.appID) before-play: launched anyway")
-                        library.cloudNotice = nil; library.cloudBypass = notice.appID
-                        let retry = library.cloudRetry; library.cloudRetry = nil; retry?()
-                    }
-                    Button("Cancel", role: .cancel) { library.cloudNotice = nil; library.cloudRetry = nil }
-                }
-            } message: { Text(library.cloudNotice?.message ?? "") }
+            .ideckAlert(library.cloudNotice?.title ?? "Steam Cloud",
+                        isPresented: Binding(get: { library.cloudNotice != nil },
+                                             set: { if !$0 { library.cloudNotice = nil } }),
+                        message: library.cloudNotice?.message ?? "",
+                        actions: cloudNoticeActions)
             // The full-screen Steam session has no visible log list. Keep raw
             // capture, but avoid parsing every guest debug line and publishing
             // SwiftUI list updates behind the Steam/game display.
-            .onChange(of: ideck.running, initial: true) { _, running in
+            .ideckOnChange(of: ideck.running, initial: true) { running in
                 if IDeckState.enabled {
                     logStore.setDisplayActive(!running)
                     logStore.log("[steam-ui-render] log-list-hidden=\(running ? 1 : 0); raw capture retained")
@@ -1463,7 +1454,7 @@ struct ContentView: View {
             // A Home Screen shortcut (madeira://play?exe=...) starts its library entry,
             // now or, from a cold start, once the library is up.
             .onReceive(ShortcutRouter.shared.$pendingExe) { _ in launchPendingShortcut() }
-            .onChange(of: library.enabled) { _, _ in launchPendingShortcut() }
+            .ideckOnChange(of: library.enabled) { _ in launchPendingShortcut() }
         }
     }
 
@@ -1494,7 +1485,7 @@ struct ContentView: View {
             .statusBarHidden(landscape)
             .persistentSystemOverlays(landscape ? .hidden : .automatic)
             // The landscape controls window re-frames to the rotated scene.
-            .onChange(of: landscape) { _, _ in TouchControlsHost.attach() }
+            .ideckOnChange(of: landscape) { _ in TouchControlsHost.attach() }
         }
         .ignoresSafeArea(UIDevice.current.userInterfaceIdiom == .pad ? .keyboard : [])
     }
@@ -1655,7 +1646,7 @@ struct ContentView: View {
         } label: {
             Image(systemName: "ladybug")
                 .font(.system(size: 17, weight: .regular))
-                .foregroundStyle(.white.opacity(input.diagnostics ? 1.0 : 0.35))
+                .ideckForeground(.white.opacity(input.diagnostics ? 1.0 : 0.35))
                 .frame(minWidth: 40, minHeight: 32)
                 .background(Color.secondary.opacity(0.25))
                 .cornerRadius(6)
@@ -1776,26 +1767,26 @@ struct ContentView: View {
             HStack(spacing: 12) {
                 if SteamSignIn.isEnabled {
                     Button("Steam sign-in") { devSheet = .steamSignIn }
-                        .buttonStyle(.bordered)
+                        .ideckBorderedButton()
                 }
                 if MadeiraDock.enabled {
                     Button("Madeira Dock") { devSheet = .dock }
-                        .buttonStyle(.bordered)
+                        .ideckBorderedButton()
                 }
                 Button("All settings") { devSheet = .allSettings }
-                    .buttonStyle(.bordered)
+                    .ideckBorderedButton()
                 Button("Enable JIT") {
                     enableJIT()
                 }
-                .buttonStyle(.borderedProminent)
+                .ideckProminentButton()
 
                 if SteamUIExperiment.enabled {
                     Button("FLS Diagnostics") { startSteamUIProbe(fls: true) }
-                        .buttonStyle(.borderedProminent).tint(.orange).disabled(steamUIStarting)
+                        .ideckProminentButton().ideckTint(.orange).disabled(steamUIStarting)
                     Button("Runtime Diagnostics") { startSteamUIProbe() }
-                        .buttonStyle(.borderedProminent).tint(.orange).disabled(steamUIStarting)
+                        .ideckProminentButton().ideckTint(.orange).disabled(steamUIStarting)
                     Button("Steam UI Experiment") { startSteamUIExperiment() }
-                        .buttonStyle(.borderedProminent).tint(.purple).disabled(steamUIStarting)
+                        .ideckProminentButton().ideckTint(.purple).disabled(steamUIStarting)
                 }
                 Button("Steam Testing") {
                     // Steam S3 first boot: virtual desktop (Steam needs a
@@ -2063,8 +2054,8 @@ struct ContentView: View {
                     // with MADEIRA_SURF_SENTINEL=1 if the question returns.
                     runWineFullSequence()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.green)
+                .ideckProminentButton()
+                .ideckTint(.green)
 
                 resolutionPicker
 
@@ -2101,8 +2092,8 @@ struct ContentView: View {
                     winios_display_mode_changed(Int32(deskW), Int32(deskH))
                     runWineFullSequence()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.mint)
+                .ideckProminentButton()
+                .ideckTint(.mint)
 
                 // ml741: Stray (UE4). Launch the shipping binary DIRECTLY rather
                 // than Stray.exe -- the launcher builds its child's command line
@@ -2127,8 +2118,8 @@ struct ContentView: View {
                     logStore.log("Stray: args = \(args)")
                     runWineFullSequence()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.orange)
+                .ideckProminentButton()
+                .ideckTint(.orange)
 
                 // Valley of the Ancient (UE5). Like Stray, the LAUNCHER builds its
                 // own child command line and passes only the project name, so any
@@ -2157,8 +2148,8 @@ struct ContentView: View {
                     logStore.log("Valley: args = \(args)")
                     runWineFullSequence()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.mint)
+                .ideckProminentButton()
+                .ideckTint(.mint)
 
                 Button("Thumper (standalone)") {
                     // Game lives at Documents/wine/drive_c/Program Files/Thumper/
@@ -2169,16 +2160,16 @@ struct ContentView: View {
                     unsetenv("MADEIRA_DESKTOP")
                     runWineFullSequence()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.pink)
+                .ideckProminentButton()
+                .ideckTint(.pink)
 
                 Button("x64 DX11 cube") {
                     setenv("MADEIRA_EXE", "cube-x64.exe", 1)
                     unsetenv("MADEIRA_ARGS")
                     runWineFullSequence()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.purple)
+                .ideckProminentButton()
+                .ideckTint(.purple)
 
                 // madeira-d3d12 M2: an x86-64 guest driving the ARM64EC D3D12
                 // runtime. Creates device/queue/allocator/list/fence, records
@@ -2195,8 +2186,8 @@ struct ContentView: View {
                     unsetenv("MADEIRA_ARGS")
                     runWineFullSequence()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.indigo)
+                .ideckProminentButton()
+                .ideckTint(.indigo)
 
                 Button("D3D12 M2 ABI") {
                     setenv("MADEIRA_EXE", "d3d12-m2-x64.exe", 1)
@@ -2204,8 +2195,8 @@ struct ContentView: View {
                     unsetenv("MADEIRA_DESKTOP")
                     runWineFullSequence()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.teal)
+                .ideckProminentButton()
+                .ideckTint(.teal)
 
                 // ml731c: one-second check of the Windows clock contract
                 // (GetTickCount64 / system time / unbiased interrupt time /
@@ -2220,8 +2211,8 @@ struct ContentView: View {
                     unsetenv("MADEIRA_DESKTOP")
                     runWineFullSequence()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.teal)
+                .ideckProminentButton()
+                .ideckTint(.teal)
 
                 // ml1131: per-call cost of the imports the game's critical threads
                 // live in (GetLastError, QPC, SetEvent, critical sections, heap,
@@ -2233,36 +2224,34 @@ struct ContentView: View {
                     unsetenv("MADEIRA_DESKTOP")
                     runWineFullSequence()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.teal)
+                .ideckProminentButton()
+                .ideckTint(.teal)
 
                 Button("arm64 DX11 cube") {
                     runTriangleTest()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.blue)
+                .ideckProminentButton()
+                .ideckTint(.blue)
 
                 Button("Clear Log") {
                     logStore.clear()
                 }
-                .buttonStyle(.bordered)
-                .tint(.red)
+                .ideckBorderedButton()
+                .ideckTint(.red)
 
                 // Back to the library interface (FrontendChoice), at the next start.
                 Button("Use New Interface") {
                     FrontendChoice.choose(new: true)
                     showFrontendRestart = true
                 }
-                .buttonStyle(.bordered)
-                .tint(.indigo)
+                .ideckBorderedButton()
+                .ideckTint(.indigo)
             }
             .padding()
         }
-        .alert("Restart Madeira", isPresented: $showFrontendRestart) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Close Madeira from the app switcher and open it again to use the new interface.")
-        }
+        .ideckAlert("Restart Madeira", isPresented: $showFrontendRestart,
+                    message: "Close Madeira from the app switcher and open it again to use the new interface.",
+                    actions: [.init("OK", role: .cancel)])
         // One sheet for the strip, not one per button: a sheet attached to a
         // button closed again whenever this often-redrawn screen rebuilt it.
         .sheet(item: $devSheet) { sheet in
@@ -2272,6 +2261,30 @@ struct ContentView: View {
             case .allSettings: AllSettingsView()
             }
         }
+    }
+
+    /// The buttons of the Steam Cloud notice: the fix for its kind, then launch anyway.
+    private var cloudNoticeActions: [IDeckDialogAction] {
+        guard let notice = library.cloudNotice else { return [] }
+        var actions: [IDeckDialogAction] = []
+        switch notice.kind {
+        case .syncing:
+            actions.append(.init("Wait and sync") { library.cloudNotice = nil; cloudWait(notice.appID) })
+        case .unchecked:
+            actions.append(.init("Try again") { library.cloudNotice = nil; cloudWait(notice.appID) })
+        case .conflict:
+            actions.append(.init("Choose") {
+                library.cloudNotice = nil; library.cloudRetry = nil
+                library.showDetail = library.entries.first { $0.steamAppID == notice.appID }?.id
+            })
+        }
+        actions.append(.init("Launch anyway") {
+            LogStore.shared.log("[steam-cloud] app=\(notice.appID) before-play: launched anyway")
+            library.cloudNotice = nil; library.cloudBypass = notice.appID
+            let retry = library.cloudRetry; library.cloudRetry = nil; retry?()
+        })
+        actions.append(.init("Cancel", role: .cancel) { library.cloudNotice = nil; library.cloudRetry = nil })
+        return actions
     }
 
     private func runTriangleTest() {
@@ -3825,7 +3838,7 @@ struct ContentView: View {
         } label: {
             Label("\(cw)×\(ch)" + (pending ? " · next launch" : ""), systemImage: "rectangle.dashed")
         }
-        .buttonStyle(.bordered)
+        .ideckBorderedButton()
     }
 
     private func configuredDesktopSize(default def: (Int, Int)) -> (Int, Int) {
@@ -3923,7 +3936,7 @@ struct SetupGuideView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {   /* ml658: see the note on the main body */
+        IDeckNavigationStack {   /* ml658: see the note on the main body */
             List {
                 Section("Requirements") {
                     guideRow(
@@ -4365,12 +4378,12 @@ struct TouchControlsOverlay: View {
             .contentShape(Rectangle())
             .gesture(scalePinch, including: m.editing ? .all : .subviews)
             .onAppear { applyDefaultLayout(geo); configureGamepad(landscape: landscape) }
-            .onChange(of: geo.size) { _, _ in applyDefaultLayout(geo); configureGamepad(landscape: landscape) }
-            .onChange(of: m.controls) { _, _ in configureGamepad(landscape: landscape) }
-            .onChange(of: m.visible) { _, _ in configureGamepad(landscape: landscape) }
-            .onChange(of: m.editing) { _, _ in configureGamepad(landscape: landscape) }
-            .onChange(of: library.blocksGameplayTouch) { _, _ in configureGamepad(landscape: landscape) }
-            .onChange(of: ideck.menu) { _, _ in configureGamepad(landscape: landscape) }
+            .ideckOnChange(of: geo.size) { _ in applyDefaultLayout(geo); configureGamepad(landscape: landscape) }
+            .ideckOnChange(of: m.controls) { _ in configureGamepad(landscape: landscape) }
+            .ideckOnChange(of: m.visible) { _ in configureGamepad(landscape: landscape) }
+            .ideckOnChange(of: m.editing) { _ in configureGamepad(landscape: landscape) }
+            .ideckOnChange(of: library.blocksGameplayTouch) { _ in configureGamepad(landscape: landscape) }
+            .ideckOnChange(of: ideck.menu) { _ in configureGamepad(landscape: landscape) }
             .onDisappear { GamepadInput.shared.configureTouch(controls: []); TouchMouseGate.padOverlay = false }
         }
         .ignoresSafeArea()
@@ -4441,7 +4454,7 @@ struct TouchControlsOverlay: View {
                 } label: {
                     Text("Done")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .ideckForeground(.white)
                         .padding(.horizontal, 18)
                         .frame(height: 44)
                         .background(GlassShape())
@@ -4498,7 +4511,7 @@ struct TouchControlsOverlay: View {
             // Stroke only — never a .fill variant.
             Image(systemName: system)
                 .font(.system(size: 18, weight: .regular))
-                .foregroundStyle(.white.opacity(dim ? 0.35 : 1.0))
+                .ideckForeground(.white.opacity(dim ? 0.35 : 1.0))
                 .frame(width: 44, height: 44)
                 .background(GlassShape(circle: true))
         }
@@ -4516,10 +4529,10 @@ struct GlassShape: View {
     var capsule = false
     var cornerRadius: CGFloat = 18
     var tint: Color? = nil
-    fileprivate var shape: AnyShape {
-        if circle { return AnyShape(Circle()) }
-        if capsule { return AnyShape(Capsule()) }
-        return AnyShape(RoundedRectangle(cornerRadius: cornerRadius))
+    fileprivate var shape: IDeckAnyShape {
+        if circle { return IDeckAnyShape(Circle()) }
+        if capsule { return IDeckAnyShape(Capsule()) }
+        return IDeckAnyShape(RoundedRectangle(cornerRadius: cornerRadius))
     }
     var body: some View {
         Color.clear.glassFace(self)
@@ -4535,15 +4548,23 @@ extension View {
     @ViewBuilder func glassFace(_ g: GlassShape) -> some View {
         if #available(iOS 26.0, *) {
             if let tint = g.tint {
-                self.glassEffect(.regular.tint(tint.opacity(0.55)), in: g.shape)
+                self.glassEffect(.regular.ideckTint(tint.opacity(0.55)), in: g.shape)
             } else {
                 self.glassEffect(.regular, in: g.shape)
             }
         } else {
+#if IDECK_IOS14
+            // iPadOS 14 has no Material: translucent white stands in for the glass.
+            self.background(Group {
+                IDeckBlur(style: .systemUltraThinMaterial).clipShape(g.shape)
+                if let tint = g.tint { g.shape.fill(tint.opacity(0.35)) }
+            })
+#else
             self.background {
                 g.shape.fill(.ultraThinMaterial)
                 if let tint = g.tint { g.shape.fill(tint.opacity(0.35)) }
             }
+#endif
         }
     }
 }
@@ -4578,11 +4599,11 @@ struct TouchControlButton: View {
 
     /// The resting outline and the edit-mode selection ring, in the shape the
     /// control actually has.
-    private var outline: AnyShape {
+    private var outline: IDeckAnyShape {
         switch control.action.padFace {
-        case .some(.wide):    return AnyShape(RoundedRectangle(cornerRadius: size.height * 0.30))
-        case .some(.capsule): return AnyShape(Capsule())
-        default:              return AnyShape(Circle())
+        case .some(.wide):    return IDeckAnyShape(RoundedRectangle(cornerRadius: size.height * 0.30))
+        case .some(.capsule): return IDeckAnyShape(Capsule())
+        default:              return IDeckAnyShape(Circle())
         }
     }
 
@@ -4596,11 +4617,11 @@ struct TouchControlButton: View {
                 if let g = a.padGlyph {
                     Image(systemName: g)
                         .font(.system(size: size.height * 0.40, weight: .semibold))
-                        .foregroundStyle(.white.opacity(isDown ? 1.0 : 0.88))
+                        .ideckForeground(.white.opacity(isDown ? 1.0 : 0.88))
                 } else {
                     Text(a.padFaceLabel)
                         .font(.system(size: size.height * (a.padFaceLabel.count > 2 ? 0.24 : 0.40), weight: .semibold))
-                        .foregroundStyle(.white.opacity(isDown ? 1.0 : 0.92))
+                        .ideckForeground(.white.opacity(isDown ? 1.0 : 0.92))
                 }
             }
             .frame(width: size.width, height: size.height)
@@ -4608,13 +4629,13 @@ struct TouchControlButton: View {
         case .small:
             Text(a.padFaceLabel)
                 .font(.system(size: size.height * 0.36, weight: .semibold))
-                .foregroundStyle(.white.opacity(isDown ? 1.0 : 0.85))
+                .ideckForeground(.white.opacity(isDown ? 1.0 : 0.85))
                 .frame(width: size.width, height: size.height)
                 .glassFace(GlassShape(circle: true))
         case .wide:
             Text(a.padFaceLabel)
                 .font(.system(size: size.height * 0.42, weight: .semibold))
-                .foregroundStyle(.white.opacity(isDown ? 1.0 : 0.88))
+                .ideckForeground(.white.opacity(isDown ? 1.0 : 0.88))
                 .frame(width: size.width, height: size.height)
                 .glassFace(GlassShape(cornerRadius: size.height * 0.30))
         case .capsule:
@@ -4624,7 +4645,7 @@ struct TouchControlButton: View {
                 .minimumScaleFactor(0.5)
                 .lineLimit(1)
                 .padding(.horizontal, 6)
-                .foregroundStyle(.white.opacity(isDown ? 1.0 : 0.85))
+                .ideckForeground(.white.opacity(isDown ? 1.0 : 0.85))
                 .frame(width: size.width, height: size.height)
                 .glassFace(GlassShape(capsule: true))
         }
@@ -4637,7 +4658,7 @@ struct TouchControlButton: View {
                     Circle().fill(.white.opacity(isDown ? 0.55 : 0.25))
                         .frame(width: diameter * 0.42, height: diameter * 0.42)
                         .offset(x: padVector.width * diameter * 0.29, y: padVector.height * diameter * 0.29)
-                    Text(control.action.label).font(.caption).foregroundStyle(.white.opacity(0.8))
+                    Text(control.action.label).font(.caption).ideckForeground(.white.opacity(0.8))
                 }
                 .frame(width: diameter, height: diameter)
                 .glassFace(GlassShape(circle: true))
@@ -4661,7 +4682,7 @@ struct TouchControlButton: View {
                 Text(control.action.label)
                     .font(.system(size: diameter * (control.action.label.count > 2 ? 0.22 : 0.34),
                                   weight: .medium))
-                    .foregroundStyle(.white.opacity(isDown ? 1.0 : 0.85))
+                    .ideckForeground(.white.opacity(isDown ? 1.0 : 0.85))
                     .frame(width: size.width, height: size.height)
                     .glassFace(GlassShape(circle: true))
             }
@@ -4687,7 +4708,7 @@ struct TouchControlButton: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white)
+                        .ideckForeground(.white)
                         .frame(width: 22, height: 22)
                         .background(Circle().fill(.red.opacity(0.85)))
                 }
@@ -4695,7 +4716,7 @@ struct TouchControlButton: View {
                 .offset(x: 8, y: -8)
             }
         }
-        .overlay {
+        .ideckOverlay {
             if let action = control.action.padName, !m.editing {
                 TouchPadSurface(control: control.id, action: action) { vector, down in
                     padVector = vector; isDown = down
@@ -4703,10 +4724,10 @@ struct TouchControlButton: View {
             }
         }
         .onDisappear { if control.action.isPad { padVector = .zero; isDown = false } }
-        .onChange(of: m.editing) { _, _ in if control.action.isPad { padVector = .zero; isDown = false } }
-        .onChange(of: screen) { _, _ in if control.action.isPad { padVector = .zero; isDown = false } }
-        .onChange(of: control.action) { old, new in
-            if old.isPad || new.isPad { padVector = .zero; isDown = false }
+        .ideckOnChange(of: m.editing) { _ in if control.action.isPad { padVector = .zero; isDown = false } }
+        .ideckOnChange(of: screen) { _ in if control.action.isPad { padVector = .zero; isDown = false } }
+        .ideckOnChange(of: control.action) { action in
+            if action.isPad || isDown || padVector != .zero { padVector = .zero; isDown = false }
         }
         .position(x: CGFloat(control.nx) * screen.width,
                   y: CGFloat(control.ny) * screen.height)
@@ -4877,7 +4898,7 @@ struct MappingPanel: View {
         Button { tab = i } label: {
             Image(systemName: icon)                       // stroke, not filled
                 .font(.system(size: 16, weight: .regular))
-                .foregroundStyle(.white.opacity(tab == i ? 1.0 : 0.38))
+                .ideckForeground(.white.opacity(tab == i ? 1.0 : 0.38))
                 .frame(maxWidth: .infinity, minHeight: 36)
         }
         .buttonStyle(.plain)
@@ -4937,7 +4958,7 @@ struct MappingPanel: View {
             Text("Controller controls feed XInput player 1. LS and RS are analogue sticks; "
                  + "LT and RT are full-press triggers. Touch and physical controls can be used together.")
                 .font(.system(size: 11))
-                .foregroundStyle(.orange.opacity(0.95))
+                .ideckForeground(.orange.opacity(0.95))
                 .fixedSize(horizontal: false, vertical: true)
             section("Face", [("A", .pad("A")), ("B", .pad("B")), ("X", .pad("X")), ("Y", .pad("Y"))])
             section("D-pad", [("D↑", .pad("D↑")), ("D↓", .pad("D↓")),
@@ -4961,7 +4982,7 @@ struct MappingPanel: View {
         return VStack(alignment: .leading, spacing: 6) {
             Text("Controller button for this action (keyboard & mouse mode)")
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.45))
+                .ideckForeground(.white.opacity(0.45))
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 48), spacing: 6)], spacing: 6) {
                 ForEach(names, id: \.self) { name in
                     let on = control.padBinding == name
@@ -4971,7 +4992,7 @@ struct MappingPanel: View {
                     } label: {
                         Text(name == "Menu" ? "Start" : name == "View" ? "Select" : name)
                             .font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.55)
-                            .foregroundStyle(.white)
+                            .ideckForeground(.white)
                             .frame(maxWidth: .infinity, minHeight: 30)
                             .background(RoundedRectangle(cornerRadius: 7).fill(on ? Color.accentColor.opacity(0.6) : .white.opacity(0.12)))
                     }
@@ -4985,7 +5006,7 @@ struct MappingPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.45))
+                .ideckForeground(.white.opacity(0.45))
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 48), spacing: 6)], spacing: 6) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, it in
                     chip(it.0, it.1)
@@ -5004,7 +5025,7 @@ struct MappingPanel: View {
                 .font(.system(size: 12, weight: .medium))
                 .lineLimit(1)
                 .minimumScaleFactor(0.55)
-                .foregroundStyle(.white.opacity(action.isPad ? 0.55 : 1.0))
+                .ideckForeground(.white.opacity(action.isPad ? 0.55 : 1.0))
                 .frame(maxWidth: .infinity, minHeight: 30)
                 .background(RoundedRectangle(cornerRadius: 7)
                     .fill(.white.opacity(on ? 0.36 : 0.12)))

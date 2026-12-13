@@ -30,6 +30,17 @@ remediation; steps marked UNVERIFIED have not yet been re-run from scratch.
 Run in this order after the inputs above are in place. Outputs are
 git-ignored and consumed by the app project.
 
+Every script below reads its deployment target from `MADEIRA_IOS_MIN`: `17.0`
+unless a script says otherwise (`build/dxmt-ios` defaults to `18.0`). Set it
+once to build the whole chain for an older iPadOS, for example
+`MADEIRA_IOS_MIN=14.4`. `build/llvm-ios/build.sh` builds
+`toolchains/llvm-ios-build` for the same target from `toolchains/llvm-project`
+at the pinned commit, and stops if that tree was configured for another
+target. `build/fex-ios` and `build/freetype-ios` apply the same rule to their
+own CMake caches: remove the cache folder to change the target. The
+`native-14` job in `.github/workflows/ipad14-target.yml` builds those two
+scripts at 14.4 and then checks that the guard refuses a 17.0 run.
+
 1. `build/gnutls-ios/build.sh`: GMP 6.3.0, Nettle 3.10.1, GnuTLS 3.8.9 from
    the tracked tarballs in `build/gnutls-ios/src` (SHA256SUMS there) ->
    `app/Madeira/lib{gmp,nettle,hogweed,gnutls}.a` (these four outputs are

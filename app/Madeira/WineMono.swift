@@ -425,15 +425,15 @@ struct WineMonoSettingsSection: View {
 
     var body: some View {
         Section {
-            LabeledContent("Wine Mono", value: mono.status)
+            IDeckLabeledContent("Wine Mono", value: mono.status)
             if case .downloading(let f) = mono.phase { ProgressView(value: f) }
             if case .installing(let f) = mono.phase { ProgressView(value: f) }
             if let error = mono.error {
-                Text(error).font(.caption).foregroundStyle(.red)
+                Text(error).font(.caption).ideckForeground(.red)
             }
             if !WineMonoModel.bundled && !mono.busy {
                 if mono.installed {
-                    Button("Remove Wine Mono", role: .destructive) { confirmRemove = true }
+                    IDeckDestructiveButton("Remove Wine Mono") { confirmRemove = true }
                 } else {
                     Button { mono.install() } label: {
                         Label(mono.error == nil ? "Download Wine Mono" : "Try again", systemImage: "arrow.down.circle")
@@ -445,11 +445,9 @@ struct WineMonoSettingsSection: View {
         } footer: {
             Text("Games built on Microsoft's .NET Framework run on Wine Mono, the Wine project's open-source .NET runtime. Madeira downloads it from WineHQ: about 42 MB, about 130 MB once installed.")
         }
-        .confirmationDialog("Remove Wine Mono?", isPresented: $confirmRemove, titleVisibility: .visible) {
-            Button("Remove", role: .destructive) { mono.remove() }
-        } message: {
-            Text(".NET Framework games will not start until you download it again.")
-        }
+        .ideckConfirmationDialog("Remove Wine Mono?", isPresented: $confirmRemove,
+                                 message: ".NET Framework games will not start until you download it again.",
+                                 actions: [.init("Remove", role: .destructive) { mono.remove() }])
         .onAppear { mono.refresh() }
     }
 }

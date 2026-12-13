@@ -12,7 +12,9 @@ python3 "$RECIPE/verify-source.py" "$IDEVICE_SRC" d32c8189c51c2789496b0768039419
 [[ ! -e "$OUT" ]] || { echo 'Output directory must not already exist' >&2; exit 1; }
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
-export IPHONEOS_DEPLOYMENT_TARGET=17.4
+# `MADEIRA_IOS_MIN` sets the deployment target, as in every other native script.
+MIN="${MADEIRA_IOS_MIN:-17.4}"
+export IPHONEOS_DEPLOYMENT_TARGET="$MIN"
 (cd "$IDEVICE_SRC" && cargo build --manifest-path ffi/Cargo.toml --release --locked --target aarch64-apple-ios)
 mkdir -p "$OUT/ffi" "$OUT/StikJIT.framework/Modules/StikJIT.swiftmodule" "$OUT/StikJIT.framework/Headers"
 cp "$IDEVICE_SRC/ffi/idevice.h" "$OUT/ffi/idevice.h"
@@ -21,7 +23,7 @@ cp "$IDEVICE_SRC/target/aarch64-apple-ios/release/libidevice_ffi.a" "$OUT/ffi/"
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 xcrun swiftc -swift-version 5 -O -parse-as-library -enable-library-evolution \
   -module-cache-path "$OUT/module-cache" \
-  -target arm64-apple-ios17.4 -sdk "$SDK" -module-name StikJIT \
+  -target "arm64-apple-ios$MIN" -sdk "$SDK" -module-name StikJIT \
   -I "$OUT/ffi" -I "$STIK_SRC/iokit" -L "$OUT/ffi" \
   -Xlinker -hidden-lidevice_ffi -Xlinker -dead_strip \
   -Xlinker -install_name -Xlinker '@rpath/StikJIT.framework/StikJIT' \
@@ -34,7 +36,7 @@ xcrun swiftc -swift-version 5 -O -parse-as-library -enable-library-evolution \
   -emit-objc-header-path "$OUT/StikJIT.framework/Headers/StikJIT-Swift.h" \
   "$STIK_SRC"/Sources/*.swift -o "$OUT/StikJIT.framework/StikJIT"
 cp "$STIK_SRC"/Resources/*.js "$OUT/StikJIT.framework/"
-python3 - "$OUT/StikJIT.framework/Info.plist" <<'PY'
+python3 - "$OUT/StikJIT.framework/Info.plist" "$MIN" <<'PY'
 import plistlib,sys
 from pathlib import Path
 Path(sys.argv[1]).write_bytes(plistlib.dumps({
@@ -42,6 +44,6 @@ Path(sys.argv[1]).write_bytes(plistlib.dumps({
     'CFBundleName':'StikJIT', 'CFBundlePackageType':'FMWK',
     'CFBundleInfoDictionaryVersion':'6.0', 'CFBundleShortVersionString':'1.9.0',
     'CFBundleVersion':'10', 'CFBundleSupportedPlatforms':['iPhoneOS'],
-    'MinimumOSVersion':'17.4'}))
+    'MinimumOSVersion':sys.argv[2]}))
 PY
 echo "Built $OUT/StikJIT.framework from pinned Swift and Rust source"

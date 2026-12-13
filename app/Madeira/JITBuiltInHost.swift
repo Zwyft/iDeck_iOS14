@@ -3,6 +3,11 @@
 
 import Foundation
 
+// The built-in helper is iOS 26 only: it dlopens ExtensionFoundation and starts
+// MadeiraJITHelper.appex. The iPadOS 14 build enables JIT through StikDebug or
+// Xcode and compiles none of this.
+#if !IDECK_IOS14
+
 /// The private NSExtension API (ExtensionFoundation) that starts an app extension of
 /// Madeira's own: the same calls LiveContainer uses to start its LiveProcess.
 @objc private protocol NSExtensionClassShim {
@@ -183,3 +188,5 @@ private final class HelperRequest {
         NSError(domain: "MadeiraBuiltInJIT", code: code, userInfo: [NSLocalizedDescriptionKey: message])
     }
 }
+
+#endif

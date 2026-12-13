@@ -8,6 +8,11 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
+// On-device pairing needs iOS 27 and its pairing host (libmadeira_rppairing,
+// dnssd, BGContinuedProcessingTask). The iPadOS 14 build pairs with Xcode or
+// SideStore instead and compiles none of this.
+#if !IDECK_IOS14
+
 // On-device pairing for Built-in StikJIT (docs/JIT.md, "On-device pairing").
 //
 // iOS 27 can pair with a computer it finds on the local network, started from
@@ -342,7 +347,7 @@ struct OnDevicePairingPanel: View {
                     .font(.subheadline).fixedSize(horizontal: false, vertical: true)
                 if pairing.backgroundLimited {
                     Text("This installation can only wait about 30 seconds in the background, so go to Settings straight away.")
-                        .font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        .font(.footnote).ideckForeground(.orange).fixedSize(horizontal: false, vertical: true)
                 }
                 cancel
             }
@@ -351,24 +356,26 @@ struct OnDevicePairingPanel: View {
             VStack(spacing: 8) {
                 Text("Enter this code on your \(device)").font(.subheadline)
                 Text(pin).font(.system(size: 40, weight: .bold, design: .monospaced)).tracking(6)
-                    .textSelection(.enabled)
+                    .ideckTextSelection()
                     .accessibilityLabel("Pairing code \(pin.map(String.init).joined(separator: " "))")
                 cancel
             }
             .frame(maxWidth: .infinity)
         case .paired(let name):
             Label("Paired with \(name)", systemImage: "checkmark.circle.fill")
-                .font(.headline).foregroundStyle(.green)
+                .font(.headline).ideckForeground(.green)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.circle.fill")
-                .font(.subheadline).foregroundStyle(.red)
+                .font(.subheadline).ideckForeground(.red)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     private var cancel: some View {
-        Button("Cancel pairing", role: .cancel) { pairing.cancel() }
+        Button("Cancel pairing") { pairing.cancel() }
             .font(.subheadline.weight(.semibold))
     }
 }
+
+#endif

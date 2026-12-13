@@ -168,15 +168,15 @@ struct MadeiraDockView: View {
     let start: (DockGame, Bool) -> Void
 
     var body: some View {
-        NavigationStack {
+        IDeckNavigationStack {
             Form {
                 Section {
                     Text("Madeira Dock starts an installed Steam game through Valve's own Steam client, without the Steam desktop window. Valve's client signs in with your account and decides whether the game may run.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).ideckForeground(.secondary)
                 }
                 Section("Steam account") {
                     if let name = signIn.accountName {
-                        LabeledContent("Signed in", value: name)
+                        IDeckLabeledContent("Signed in", value: name)
                     } else {
                         Button("Sign in to Steam") { showSignIn = true }
                     }
@@ -185,7 +185,7 @@ struct MadeiraDockView: View {
                     if dock.clientInstalled {
                         Label("Valve's client components are installed", systemImage: "checkmark.circle")
                     } else if dock.preparing {
-                        HStack(spacing: 12) { ProgressView(); Text(dock.progress).foregroundStyle(.secondary) }
+                        HStack(spacing: 12) { ProgressView(); Text(dock.progress).ideckForeground(.secondary) }
                     } else {
                         Button("Download Valve's client components (about 73 MB)") { dock.prepareClient() }
                     }
@@ -194,14 +194,14 @@ struct MadeiraDockView: View {
                 }
                 Section {
                     if dock.games.isEmpty {
-                        Text("No installed Steam games were found in the Steam library in drive_c.").foregroundStyle(.secondary)
+                        Text("No installed Steam games were found in the Steam library in drive_c.").ideckForeground(.secondary)
                     }
                     ForEach(dock.games) { game in
                         Button { start(game, dock.compactPool); dismiss() } label: {
                             HStack {
                                 Text(game.name)
                                 Spacer()
-                                if !game.installed { Text("Not fully installed").font(.caption).foregroundStyle(.secondary) }
+                                if !game.installed { Text("Not fully installed").font(.caption).ideckForeground(.secondary) }
                             }
                         }
                         .disabled(!game.installed || !dock.clientInstalled || !signIn.signedIn)
@@ -229,7 +229,7 @@ struct MadeiraDockView: View {
                     Section("Dock status") { Text(status) }
                 }
                 if let error = dock.error {
-                    Section { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
+                    Section { Label(error, systemImage: "exclamationmark.triangle.fill").ideckForeground(.red) }
                 }
             }
             .navigationTitle("Madeira Dock").navigationBarTitleDisplayMode(.inline)
@@ -260,28 +260,22 @@ struct DockInstallRequestRows: View {
                     Text(request == .record ? "Next start: one-time installs recorded as done."
                          : request == .resetSignOut ? "Next start: one-time installs and Rockstar sign-in removed, then installed again."
                          : "Next start: one-time installs removed, then installed again.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).ideckForeground(.secondary)
                     Spacer()
                     Button("Cancel") { dock.setInstallRequest(appID, nil) }.font(.caption)
                 }
             } else {
                 Button("Record as done…") { confirmRecord = true }
-                Button("Reset one-time installs…", role: .destructive) { confirmReset = true }
+                IDeckDestructiveButton("Reset one-time installs…") { confirmReset = true }
             }
         }
-        .confirmationDialog("Record \(name)'s one-time installs as done?", isPresented: $confirmRecord, titleVisibility: .visible) {
-            Button("Record as done") { dock.setInstallRequest(appID, .record) }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            Text("For an installer that finished its work but never closed, so Madeira never saw it end. At the next start the game's own install-script programs are recorded as done, as a finished run would be, and are not run again. Nothing is installed or removed.")
-        }
+        .ideckConfirmationDialog("Record \(name)'s one-time installs as done?", isPresented: $confirmRecord,
+                                 message: "For an installer that finished its work but never closed, so Madeira never saw it end. At the next start the game's own install-script programs are recorded as done, as a finished run would be, and are not run again. Nothing is installed or removed.",
+                                 actions: [.init("Record as done") { dock.setInstallRequest(appID, .record) }])
         // madeira-bcd: a reset removes what the installers put in (DockReset.swift), into a backup.
-        .confirmationDialog("Reset \(name)'s one-time installs?", isPresented: $confirmReset, titleVisibility: .visible) {
-            Button("Reset at next start", role: .destructive) { dock.setInstallRequest(appID, .reset) }
-            Button("Reset and sign out of Rockstar", role: .destructive) { dock.setInstallRequest(appID, .resetSignOut) }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            Text("At the next start Madeira removes what the one-time installs put into Wine: the Rockstar Games Launcher, Social Club, the Visual C++ 2015-2022 runtimes (x86 and x64) and the Vulkan runtime. That start then runs only the installers again, as on a new device; after it, restart Madeira and start the game. Games sharing these installs (GTA V, Red Dead Redemption 2) install them again at their next start too. The game files and saves stay. Everything removed is kept in the madeira-reset-backup folder in Madeira's Documents. Sign out also removes the Rockstar sign-in.")
-        }
+        .ideckConfirmationDialog("Reset \(name)'s one-time installs?", isPresented: $confirmReset,
+                                 message: "At the next start Madeira removes what the one-time installs put into Wine: the Rockstar Games Launcher, Social Club, the Visual C++ 2015-2022 runtimes (x86 and x64) and the Vulkan runtime. That start then runs only the installers again, as on a new device; after it, restart Madeira and start the game. Games sharing these installs (GTA V, Red Dead Redemption 2) install them again at their next start too. The game files and saves stay. Everything removed is kept in the madeira-reset-backup folder in Madeira's Documents. Sign out also removes the Rockstar sign-in.",
+                                 actions: [.init("Reset at next start", role: .destructive) { dock.setInstallRequest(appID, .reset) },
+                                           .init("Reset and sign out of Rockstar", role: .destructive) { dock.setInstallRequest(appID, .resetSignOut) }])
     }
 }

@@ -189,21 +189,28 @@ enum OnboardingRules {
 struct OnboardingView: View {
     @ObservedObject private var model = OnboardingModel.shared
     @ObservedObject private var jit = JITCoordinator.shared
+#if !IDECK_IOS14
     @ObservedObject private var pairing = OnDevicePairing.shared
+#endif
     @ObservedObject private var signIn = SteamSignInModel.shared
     @ObservedObject private var dock = MadeiraDockModel.shared
     @ObservedObject private var shortcut = JITNetworkShortcut.shared
     @ObservedObject private var mono = WineMonoModel.shared
     @State private var showSignIn = false
+#if !IDECK_IOS14
     @State private var importingPairingFile = false
     @State private var pairingImportError: String?
+#endif
     @State private var jitPath: JITSetupPath?
     /// Asked again whenever Madeira comes back to the front (from the App Store, say).
     @State private var localDevVPNInstalled = LocalDevVPN.isInstalled
     @Environment(\.scenePhase) private var scenePhase
 
     enum JITSetupPath: String {
-        case onDevice = "in-app", pairingFile = "pairing-file", stikDebug = "stikdebug"
+#if !IDECK_IOS14
+        case onDevice = "in-app", pairingFile = "pairing-file",
+#endif
+        case stikDebug = "stikdebug"
         /// After a way in is set up (iOS 27): the Madeira JIT shortcut, on its own page.
         case shortcut
     }
@@ -211,12 +218,12 @@ struct OnboardingView: View {
     private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
 
     var body: some View {
-        NavigationStack {
+        IDeckNavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     if let position = OnboardingRules.position(of: model.step, in: model.steps), position.count > 1 {
                         Text("Step \(position.number) of \(position.count)")
-                            .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                            .font(.subheadline.weight(.medium)).ideckForeground(.secondary)
                     }
                     switch model.step {
                     case .welcome: welcome
@@ -230,12 +237,15 @@ struct OnboardingView: View {
                 }
                 .padding(24).frame(maxWidth: 560, alignment: .leading).frame(maxWidth: .infinity)
                 .animation(.default, value: jitPath)
+#if !IDECK_IOS14
                 .animation(.default, value: pairing.phase)
+#endif
             }
-            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .background(Color.ideckUI(.systemGroupedBackground).ignoresSafeArea())
         }
         .interactiveDismissDisabled()
         .sheet(isPresented: $showSignIn) { SteamSignInView() }
+#if !IDECK_IOS14
         .fileImporter(isPresented: $importingPairingFile,
                       allowedContentTypes: [.propertyList, .data]) { result in
             switch result {
@@ -251,28 +261,29 @@ struct OnboardingView: View {
                 LogStore.shared.log("[onboarding] pairing import failed")
             }
         }
+#endif
         .onAppear {
             jit.refreshPairingStatus()
             signIn.refresh()
             dock.refresh()
             localDevVPNInstalled = LocalDevVPN.isInstalled
         }
-        .onChange(of: scenePhase) { _, phase in
+        .ideckOnChange(of: scenePhase) { phase in
             if phase == .active { localDevVPNInstalled = LocalDevVPN.isInstalled }
         }
     }
 
     private func header(_ title: String, symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Image(systemName: symbol).font(.system(size: 44)).foregroundStyle(.tint).accessibilityHidden(true)
+            Image(systemName: symbol).font(.system(size: 44)).ideckForegroundTint().accessibilityHidden(true)
             Text(title).font(.title.bold()).accessibilityAddTraits(.isHeader)
         }
     }
 
     private func primary(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: symbol).fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 36)
-        }.buttonStyle(.borderedProminent).controlSize(.large)
+            Label(title, systemImage: symbol).font(.system(.body, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 36)
+        }.ideckProminentButton().ideckLargeControl()
     }
 
     private func secondary(_ title: String, action: @escaping () -> Void) -> some View {
@@ -283,15 +294,15 @@ struct OnboardingView: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             ZStack {
                 if done {
-                    Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(.green)
+                    Image(systemName: "checkmark").font(.caption.weight(.bold)).ideckForeground(.green)
                 } else {
                     Text("\(number)").font(.subheadline.weight(.bold))
                 }
             }
             .frame(width: 26, height: 26)
-            .background((done ? Color.green : Color.accentColor).opacity(0.15), in: Circle()).accessibilityHidden(true)
+            .ideckBackground((done ? Color.green : Color.accentColor).opacity(0.15), in: Circle()).accessibilityHidden(true)
             Text(text).fixedSize(horizontal: false, vertical: true)
-                .foregroundStyle(done ? .secondary : .primary)
+                .ideckForeground(done ? .secondary : .primary)
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue(done ? Text("Done") : Text(""))
@@ -301,7 +312,7 @@ struct OnboardingView: View {
 
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Image(systemName: "gamecontroller.fill").font(.system(size: 52)).foregroundStyle(.tint).accessibilityHidden(true)
+            Image(systemName: "gamecontroller.fill").font(.system(size: 52)).ideckForegroundTint().accessibilityHidden(true)
             if model.since > 0 {
                 // After an update: only the pages added since this device last ran setup.
                 Text("New in Madeira").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
@@ -310,7 +321,7 @@ struct OnboardingView: View {
                 Text("Welcome to Madeira").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                 Text("Madeira runs Windows games on your \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone").")
                     .font(.title3)
-                Text("A few optional steps get you ready:").foregroundStyle(.secondary)
+                Text("A few optional steps get you ready:").ideckForeground(.secondary)
             }
             let pages = model.steps
             let offered: [LocalizedStringKey] =
@@ -335,7 +346,7 @@ struct OnboardingView: View {
                 .fixedSize(horizontal: false, vertical: true)
             if localDevVPNInstalled {
                 Label("LocalDevVPN is installed", systemImage: "checkmark.circle.fill")
-                    .font(.headline).foregroundStyle(.green)
+                    .font(.headline).ideckForeground(.green)
                 primary("Continue", symbol: "arrow.right") { model.next() }
             } else {
                 primary("Get LocalDevVPN", symbol: "arrow.down.app") {
@@ -349,14 +360,18 @@ struct OnboardingView: View {
 
     // JIT: pick one of three ways in, then follow its numbered steps.
 
+#if !IDECK_IOS14
     private var pairedOnDevice: Bool { jit.pairingImported && jit.pairingSource == .onDevice }
     private var fileImported: Bool { jit.pairingImported && jit.pairingSource == .imported }
+#endif
 
     @ViewBuilder private var jitPage: some View {
         switch jitPath {
         case nil: jitChoices
+#if !IDECK_IOS14
         case .onDevice: onDeviceGuide
         case .pairingFile: pairingFileGuide
+#endif
         case .stikDebug: stikDebugGuide
         case .shortcut: shortcutPage
         }
@@ -367,6 +382,7 @@ struct OnboardingView: View {
             header("Set up JIT", symbol: "bolt.fill")
             Text("JIT lets Madeira run Windows code. Choose how your \(device) gets it.")
             VStack(spacing: 12) {
+#if !IDECK_IOS14
                 jitChoice("In-app", symbol: "iphone.radiowaves.left.and.right",
                           detail: !OnDevicePairing.isSupported ? "Needs iOS 27 or later."
                               : pairedOnDevice ? "Paired on this \(device)."
@@ -375,6 +391,7 @@ struct OnboardingView: View {
                 jitChoice("In-app with pairing file", symbol: "doc.badge.plus",
                           detail: fileImported ? "Pairing file imported." : "Use a pairing file made on a computer.",
                           done: fileImported) { choose(.pairingFile) }
+#endif
                 jitChoice("StikDebug", symbol: "ant",
                           detail: "Enable JIT with the StikDebug app.",
                           done: jit.method == .stikDebug) { choose(.stikDebug) }
@@ -383,6 +400,7 @@ struct OnboardingView: View {
         }
     }
 
+#if !IDECK_IOS14
     private var onDeviceGuide: some View {
         VStack(alignment: .leading, spacing: 18) {
             header("Pair on this \(device)", symbol: "iphone.radiowaves.left.and.right")
@@ -396,7 +414,7 @@ struct OnboardingView: View {
             }
             if pairedOnDevice {
                 Label("Paired on this \(device)", systemImage: "checkmark.circle.fill")
-                    .font(.headline).foregroundStyle(.green)
+                    .font(.headline).ideckForeground(.green)
                 vpnNote
                 primary("Continue", symbol: "arrow.right") { useBuiltIn() }
                 secondary("Pair again") { startPairing() }
@@ -409,6 +427,9 @@ struct OnboardingView: View {
         }
     }
 
+#endif
+
+#if !IDECK_IOS14
     private var pairingFileGuide: some View {
         VStack(alignment: .leading, spacing: 18) {
             header("Use a pairing file", symbol: "doc.badge.plus")
@@ -419,10 +440,10 @@ struct OnboardingView: View {
                 point(3, "Tap **Choose pairing file** and pick it.", done: fileImported)
             }
             Label("The pairing file is kept in this \(device)'s Keychain.", systemImage: "lock.fill")
-                .font(.subheadline).foregroundStyle(.secondary)
+                .font(.subheadline).ideckForeground(.secondary)
             if fileImported {
                 Label("Pairing file imported", systemImage: "checkmark.circle.fill")
-                    .font(.headline).foregroundStyle(.green)
+                    .font(.headline).ideckForeground(.green)
                 vpnNote
                 primary("Continue", symbol: "arrow.right") { useBuiltIn() }
                 secondary("Choose another pairing file") { importPairingFile() }
@@ -430,11 +451,13 @@ struct OnboardingView: View {
                 primary("Choose pairing file", symbol: "folder") { importPairingFile() }
             }
             if let error = pairingImportError ?? jit.error {
-                Label(error, systemImage: "exclamationmark.circle.fill").foregroundStyle(.red)
+                Label(error, systemImage: "exclamationmark.circle.fill").ideckForeground(.red)
             }
             secondary("Back to options") { leaveGuide() }
         }
     }
+
+#endif
 
     private var stikDebugGuide: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -465,28 +488,28 @@ struct OnboardingView: View {
         } icon: {
             Image(systemName: "network")
         }
-        .font(.subheadline).foregroundStyle(.secondary)
+        .font(.subheadline).ideckForeground(.secondary)
     }
 
     private func jitChoice(_ title: String, symbol: String, detail: String, done: Bool, enabled: Bool = true,
                            action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 14) {
-                Image(systemName: symbol).font(.title2).foregroundStyle(.tint).frame(width: 36)
+                Image(systemName: symbol).font(.title2).ideckForegroundTint().frame(width: 36)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.headline).foregroundStyle(.primary)
-                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                    Text(title).font(.headline).ideckForeground(.primary)
+                    Text(detail).font(.subheadline).ideckForeground(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 if done {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    Image(systemName: "checkmark.circle.fill").ideckForeground(.green)
                 } else {
-                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                    Image(systemName: "chevron.right").ideckForeground(.tertiary)
                 }
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(uiColor: .secondarySystemGroupedBackground),
+            .ideckBackground(Color.ideckUI(.secondarySystemGroupedBackground),
                         in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
@@ -494,16 +517,21 @@ struct OnboardingView: View {
     }
 
     private func choose(_ way: JITSetupPath) {
+#if !IDECK_IOS14
         pairingImportError = nil
+#endif
         LogStore.shared.log("[onboarding] JIT way=\(way.rawValue)")
         jitPath = way
     }
 
     private func leaveGuide() {
+#if !IDECK_IOS14
         if pairing.active { pairing.cancel() }
+#endif
         jitPath = nil
     }
 
+#if !IDECK_IOS14
     private func startPairing() {
         pairingImportError = nil
         LogStore.shared.log("[onboarding] JIT in-app pairing started")
@@ -520,6 +548,7 @@ struct OnboardingView: View {
         LogStore.shared.log("[onboarding] JIT method=built-in")
         finishJIT()
     }
+#endif
 
     /// A way in is set up: the Madeira JIT shortcut's page on iOS 27, else the next step.
     private func finishJIT() {
@@ -546,17 +575,17 @@ struct OnboardingView: View {
                 point(3, "Turn on **Use it for JIT**.", done: shortcut.enabled)
             }
             if let url = JITShortcutFile.url {
-                ShareLink(item: url) {
+                IDeckShareLink(item: url) {
                     Label("Add the shortcut", systemImage: "square.and.arrow.up")
-                        .fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 36)
+                        .font(.system(.body, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 36)
                 }
-                .buttonStyle(.bordered).controlSize(.large)
+                .ideckBorderedButton().ideckLargeControl()
                 Text("Choose Shortcuts in the share sheet. Replace an older Madeira JIT shortcut rather than creating a second copy.")
                     .font(.footnote)
             }
             Toggle("Use it for JIT", isOn: $shortcut.enabled)
                 .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(Color(uiColor: .secondarySystemGroupedBackground),
+                .ideckBackground(Color.ideckUI(.secondarySystemGroupedBackground),
                             in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             primary("Continue", symbol: "arrow.right") {
                 LogStore.shared.log("[onboarding] JIT shortcut on=\(shortcut.enabled ? 1 : 0)")
@@ -574,9 +603,9 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Label("Your password goes only to Steam and is never saved.", systemImage: "lock.fill")
                 Label("The sign-in is kept in this device's Keychain until you sign out.", systemImage: "iphone")
-            }.font(.subheadline).foregroundStyle(.secondary)
+            }.font(.subheadline).ideckForeground(.secondary)
             if let name = signIn.accountName {
-                Label("Signed in as \(name)", systemImage: "checkmark.circle.fill").font(.headline).foregroundStyle(.green)
+                Label("Signed in as \(name)", systemImage: "checkmark.circle.fill").font(.headline).ideckForeground(.green)
                 primary("Continue", symbol: "arrow.right") { model.next() }
                 secondary("Use a different account") {
                     LogStore.shared.log("[onboarding] sign-in replaced")
@@ -595,16 +624,16 @@ struct OnboardingView: View {
             Text("Madeira Dock starts your installed Steam games through Valve's own Steam client, without the Steam desktop window. It needs the client's components, which Madeira downloads from Valve.")
             if dock.clientInstalled {
                 Label("Valve's client components are installed.", systemImage: "checkmark.circle.fill")
-                    .font(.headline).foregroundStyle(.green)
+                    .font(.headline).ideckForeground(.green)
                 primary("Continue", symbol: "arrow.right") { model.next() }
             } else {
                 Text("About 73 MB from Valve's update servers, checked against pinned SHA-256 sums. No Windows session runs for this.")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    .font(.subheadline).ideckForeground(.secondary)
                 if dock.preparing {
-                    HStack(spacing: 12) { ProgressView(); Text(dock.progress).foregroundStyle(.secondary) }
+                    HStack(spacing: 12) { ProgressView(); Text(dock.progress).ideckForeground(.secondary) }
                 } else {
                     if let error = dock.error {
-                        Label(error, systemImage: "exclamationmark.circle.fill").foregroundStyle(.red)
+                        Label(error, systemImage: "exclamationmark.circle.fill").ideckForeground(.red)
                     }
                     primary(dock.error == nil ? "Download components" : "Try again", symbol: "arrow.down.circle.fill") {
                         LogStore.shared.log("[onboarding] components download")
@@ -625,20 +654,20 @@ struct OnboardingView: View {
             Text("Some Windows games are built on Microsoft's .NET Framework. Madeira runs them on Wine Mono, the Wine project's open-source .NET runtime.")
             if mono.installed {
                 Label("Wine Mono is installed.", systemImage: "checkmark.circle.fill")
-                    .font(.headline).foregroundStyle(.green)
+                    .font(.headline).ideckForeground(.green)
                 primary("Continue", symbol: "arrow.right") { model.next() }
             } else {
                 Text("Madeira downloads it from WineHQ: about 42 MB, about 130 MB once installed. Most games do not need it; you can also add it later in Settings.")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    .font(.subheadline).ideckForeground(.secondary)
                 switch mono.phase {
                 case .downloading(let f), .installing(let f):
                     VStack(alignment: .leading, spacing: 8) {
                         ProgressView(value: f)
-                        Text(mono.status).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                        Text(mono.status).font(.subheadline).ideckForeground(.secondary).monospacedDigit()
                     }
                 case .idle:
                     if let error = mono.error {
-                        Label(error, systemImage: "exclamationmark.circle.fill").foregroundStyle(.red)
+                        Label(error, systemImage: "exclamationmark.circle.fill").ideckForeground(.red)
                     }
                     primary(mono.error == nil ? "Download Wine Mono" : "Try again", symbol: "arrow.down.circle.fill") {
                         LogStore.shared.log("[onboarding] Wine Mono download")
@@ -662,7 +691,7 @@ struct OnboardingView: View {
             if model.steps.contains(.wineMono) {
                 Text("Settings › .NET Framework downloads or removes Wine Mono.")
             }
-            Text("You can run this setup again from Settings › JIT or Settings › Steam.").foregroundStyle(.secondary)
+            Text("You can run this setup again from Settings › JIT or Settings › Steam.").ideckForeground(.secondary)
             primary("Go to your library", symbol: "square.grid.2x2.fill") { model.finish() }
         }
     }
@@ -689,15 +718,15 @@ struct SteamSettingsSection: View {
     var body: some View {
         Section {
             if let name = signIn.accountName {
-                LabeledContent("Signed in as", value: name)
-                Button("Sign out of Steam", role: .destructive) { confirmSignOut = true }
+                IDeckLabeledContent("Signed in as", value: name)
+                IDeckDestructiveButton("Sign out of Steam") { confirmSignOut = true }
             } else {
                 Button { open(.steamSignIn) } label: { Label("Sign in to Steam", systemImage: "person.crop.circle.badge.plus") }
             }
             if MadeiraDock.enabled {
                 Button { open(.dock) } label: { Label("Madeira Dock", systemImage: "shippingbox") }
                 if let status = dock.status {
-                    Text(status).font(.caption).foregroundStyle(.secondary)
+                    Text(status).font(.caption).ideckForeground(.secondary)
                 }
             }
             if onboarding.available {
@@ -708,9 +737,8 @@ struct SteamSettingsSection: View {
         } footer: {
             Text("Madeira keeps a Steam sign-in token in this device's Keychain, for this device only. Signing out removes it.")
         }
-        .confirmationDialog("Sign out of Steam?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("Sign out", role: .destructive) { signIn.signOut() }
-        }
+        .ideckConfirmationDialog("Sign out of Steam?", isPresented: $confirmSignOut,
+                                 actions: [.init("Sign out", role: .destructive) { signIn.signOut() }])
         .onAppear { signIn.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: SteamSignIn.didChange)) { _ in signIn.refresh() }
     }

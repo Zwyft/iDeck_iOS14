@@ -3,6 +3,17 @@
 # draft. Distribution starts with the push, not with a tag. Enable with:
 #   git config core.hooksPath .githooks
 url="$2"
+
+# Fail when a Swift file is in one app target's Sources phase and not the other's.
+root=$(git rev-parse --show-toplevel 2>/dev/null) || root=.
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$root/tools/check-ipad14-target.py" || exit 1
+elif command -v python >/dev/null 2>&1; then
+    python "$root/tools/check-ipad14-target.py" || exit 1
+else
+    echo "pre-push: no python found; skipped the iPad target source-list check" >&2
+fi
+
 case "$url" in /*|file:*) exit 0 ;; esac
 if grep -q "^Adopted on: *$" LICENSE-EXCEPTION.md 2>/dev/null || grep -q "DRAFT" LICENSE-EXCEPTION.md 2>/dev/null; then
     echo "pre-push: LICENSE-EXCEPTION.md is still a draft (adoption line not completed); refusing to publish to $url" >&2

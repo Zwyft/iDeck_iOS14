@@ -9,18 +9,23 @@ import UniformTypeIdentifiers
 enum JITMethod: String, CaseIterable, Identifiable {
     case automatic
     case stikDebug
+#if !IDECK_IOS14
     case builtIn
+#endif
 
     var id: String { rawValue }
     var title: String {
         switch self {
         case .automatic: return "Automatic"
         case .stikDebug: return "StikDebug"
+#if !IDECK_IOS14
         case .builtIn: return "Built-in StikJIT"
+#endif
         }
     }
 }
 
+#if !IDECK_IOS14
 /// Where Built-in StikJIT's pairing file came from.
 enum JITPairingSource: String {
     /// Made by Madeira on this device (iOS 27, OnDevicePairing).
@@ -124,6 +129,8 @@ enum JITPairingFileStore {
     }
 }
 
+#endif
+
 @MainActor
 final class JITCoordinator: ObservableObject {
     static let shared = JITCoordinator()
@@ -186,30 +193,49 @@ final class JITCoordinator: ObservableObject {
     @Published private(set) var status: String?
     @Published private(set) var error: String?
     @Published private(set) var txmPresent: Bool?
+#if !IDECK_IOS14
     @Published private(set) var pairingImported = JITPairingFileStore.isImported
     @Published private(set) var pairingSource = JITPairingFileStore.source
+#endif
 
     private init() {
+#if IDECK_IOS14
+        method = UserDefaults.standard.string(forKey: "madeiraJITMethod")
+            .flatMap(JITMethod.init(rawValue:)) ?? .automatic
+#else
         let product = Bundle.main.object(forInfoDictionaryKey: "IDeckEnabled") as? Bool == true
         method = UserDefaults.standard.string(forKey: "madeiraJITMethod")
             .flatMap(JITMethod.init(rawValue:)) ?? (product ? .builtIn : .automatic)
+#endif
     }
 
     var resolvedMethod: JITMethod {
         guard method == .automatic else { return method }
+#if IDECK_IOS14
+        return .stikDebug
+#else
         return StikJITHelper.isAvailable ? .stikDebug : .builtIn
+#endif
     }
 
     var automaticDescription: String {
-        StikJITHelper.isAvailable
+#if IDECK_IOS14
+        return StikJITHelper.isAvailable
+            ? "StikDebug is installed, so Madeira will open it directly."
+            : "StikDebug was not detected. Install it, or enable JIT from Xcode."
+#else
+        return StikJITHelper.isAvailable
             ? "StikDebug is installed, so Madeira will open it directly."
             : "StikDebug was not detected, so Madeira will use its built-in helper."
+#endif
     }
 
+#if !IDECK_IOS14
     func refreshPairingStatus() {
         pairingImported = JITPairingFileStore.isImported
         pairingSource = JITPairingFileStore.source
     }
+#endif
 
     func enable(completion: @escaping (Result<Void, Error>) -> Void) {
         guard SigningStatus.current.debuggable else {
@@ -312,7 +338,11 @@ final class JITCoordinator: ObservableObject {
             assertionFailure("Automatic must resolve to a concrete JIT method")
         case .stikDebug:
             guard StikJITHelper.isAvailable else {
+#if IDECK_IOS14
+                let message = "StikDebug is not installed. Install it to enable JIT."
+#else
                 let message = "StikDebug is not installed. Install it or choose Built-in StikJIT."
+#endif
                 error = message
                 showSetup = true
                 completion(.failure(CoordinatorError.setupRequired(message)))
@@ -328,6 +358,7 @@ final class JITCoordinator: ObservableObject {
                     completion(result)
                 }
             }
+#if !IDECK_IOS14
         case .builtIn:
             guard JITPairingFileStore.isImported else {
                 let message = "Pair this device or import its pairing file to finish Built-in StikJIT setup."
@@ -337,9 +368,11 @@ final class JITCoordinator: ObservableObject {
                 return
             }
             enableBuiltIn(completion: completion)
+#endif
         }
     }
 
+#if !IDECK_IOS14
     func importPairingFile(_ source: URL) {
         do {
             try JITPairingFileStore.importFile(from: source)
@@ -487,6 +520,7 @@ final class JITCoordinator: ObservableObject {
             }
         }
     }
+#endif
 }
 
 /// LocalDevVPN, which built-in JIT and StikDebug reach the device through: open it to
@@ -515,24 +549,43 @@ enum LocalDevVPN {
 /// With the Madeira JIT shortcut on, LocalDevVPN is connected by the shortcut, never by
 /// its link: `retry` enables JIT again (which runs the shortcut when the loopback does not
 /// answer); without it the shortcut runs on its own.
+@MainActor func jitConnectionActionList(_ problem: JITCoordinator.ConnectionProblem,
+                                       retry: (() -> Void)? = nil,
+                                       then dismiss: @escaping () -> Void = {}) -> [IDeckDialogAction] {
+    var actions: [IDeckDialogAction] = []
+    if problem == .pairing {
+#if IDECK_IOS14
+        actions.append(.init("Open JIT Setup") {
+            dismiss()
+            JITCoordinator.shared.showSetup = true
+        })
+#else
+        actions.append(.init(OnDevicePairing.isSupported ? "Pair Again" : "Open JIT Setup") {
+            dismiss()
+            if OnDevicePairing.isSupported { OnDevicePairing.shared.start() }
+            JITCoordinator.shared.showSetup = true
+        })
+#endif
+    }
+    if JITNetworkShortcut.shared.enabled {
+        actions.append(.init("Connect with \(JITNetworkShortcut.name)") {
+            dismiss()
+            if let retry { retry() } else { JITCoordinator.shared.connectWithShortcut() }
+        })
+    } else {
+        actions.append(.init(LocalDevVPN.actionTitle) { dismiss(); LocalDevVPN.open() })
+    }
+    return actions
+}
+
+/// The same fixes as rows, for the list in JIT Setup.
 @MainActor func jitConnectionActions(_ problem: JITCoordinator.ConnectionProblem,
                                      retry: (() -> Void)? = nil,
                                      then dismiss: @escaping () -> Void = {}) -> some View {
-    Group {
-        if problem == .pairing {
-            Button(OnDevicePairing.isSupported ? "Pair Again" : "Open JIT Setup") {
-                dismiss()
-                if OnDevicePairing.isSupported { OnDevicePairing.shared.start() }
-                JITCoordinator.shared.showSetup = true
-            }
-        }
-        if JITNetworkShortcut.shared.enabled {
-            Button("Connect with \(JITNetworkShortcut.name)") {
-                dismiss()
-                if let retry { retry() } else { JITCoordinator.shared.connectWithShortcut() }
-            }
-        } else {
-            Button(LocalDevVPN.actionTitle) { dismiss(); LocalDevVPN.open() }
+    let actions = jitConnectionActionList(problem, retry: retry, then: dismiss)
+    return Group {
+        ForEach(actions.indices, id: \.self) { index in
+            Button(actions[index].title) { actions[index].action() }
         }
     }
 }
@@ -563,14 +616,14 @@ struct JITSettingsSection: View {
             }
             if coordinator.method == .automatic {
                 Text(coordinator.automaticDescription)
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).ideckForeground(.secondary)
             }
             if JITShortcutFile.supported, let url = JITShortcutFile.url {
-                ShareLink(item: url) {
+                IDeckShareLink(item: url) {
                     Label("Add or update the \(JITNetworkShortcut.name) shortcut", systemImage: "square.and.arrow.up")
                 }
                 Text("Choose Shortcuts in the share sheet and replace the existing Madeira JIT shortcut. Keep its name unchanged.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).ideckForeground(.secondary)
             }
             Toggle("\(JITNetworkShortcut.name) shortcut", isOn: $shortcut.enabled)
         } header: {
@@ -583,10 +636,13 @@ struct JITSettingsSection: View {
 
 struct JITSetupView: View {
     @ObservedObject private var coordinator = JITCoordinator.shared
+#if !IDECK_IOS14
     @ObservedObject private var pairing = OnDevicePairing.shared
     @State private var importing = false
+#endif
     @Environment(\.dismiss) private var dismiss
 
+#if !IDECK_IOS14
     private var pairingLabel: String {
         switch coordinator.pairingSource {
         case .onDevice: return "Paired in Madeira"
@@ -594,9 +650,10 @@ struct JITSetupView: View {
         case nil: return "Not set up"
         }
     }
+#endif
 
     var body: some View {
-        NavigationStack {
+        IDeckNavigationStack {
             Form {
                 Section {
                     Picker("Method", selection: $coordinator.method) {
@@ -606,21 +663,38 @@ struct JITSetupView: View {
                     }
                     if coordinator.method == .automatic {
                         Text(coordinator.automaticDescription)
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).ideckForeground(.secondary)
                     }
-                    LabeledContent("StikDebug",
+                    IDeckLabeledContent("StikDebug",
                                    value: StikJITHelper.isAvailable ? "Installed" : "Not detected")
-                    LabeledContent("Built-in helper",
+#if !IDECK_IOS14
+                    IDeckLabeledContent("Built-in helper",
                                    value: MadeiraBuiltInJIT.isAvailable ? "Available" : "Unavailable")
+#endif
                 } header: {
                     Text("JIT method")
                 } footer: {
                     Text("Automatic uses StikDebug when it is installed. Madeira does not silently change methods after a failure.")
                 }
 
+#if IDECK_IOS14
+                Section {
+                    if StikJITHelper.isAvailable {
+                        Button("Enable JIT with StikDebug") { coordinator.enable() { _ in } }
+                    } else {
+                        Link("Install StikDebug",
+                             destination: URL(string: "https://github.com/StikDebug/StikDebug/releases/latest")!)
+                    }
+                    Button(LocalDevVPN.actionTitle) { LocalDevVPN.open() }
+                } header: {
+                    Text("StikDebug")
+                } footer: {
+                    Text("StikDebug needs a pairing file and an active LocalDevVPN connection. Madeira sends its own script automatically. Enabling JIT from Xcode also works on this build.")
+                }
+#else
                 if coordinator.method != .stikDebug {
                     Section {
-                        LabeledContent("Pairing", value: pairingLabel)
+                        IDeckLabeledContent("Pairing", value: pairingLabel)
                         if OnDevicePairing.isSupported {
                             Button(coordinator.pairingSource == .onDevice ? "Pair in Madeira again" : "Pair in Madeira") {
                                 pairing.start()
@@ -645,7 +719,7 @@ struct JITSetupView: View {
                             .disabled(coordinator.busy || !coordinator.pairingImported)
                         Button("Enable JIT") { coordinator.enableBuiltIn() }
                             .disabled(coordinator.busy || !coordinator.pairingImported)
-                        Button("Reset Developer Disk Image", role: .destructive) {
+                        IDeckDestructiveButton("Reset Developer Disk Image") {
                             coordinator.resetDDI()
                         }.disabled(coordinator.busy)
                     }
@@ -661,19 +735,20 @@ struct JITSetupView: View {
                         Text("StikDebug needs a pairing file and an active LocalDevVPN connection. Madeira sends its own script automatically.")
                     }
                 }
+#endif
 
                 if coordinator.busy {
                     Section { HStack { ProgressView(); Text(coordinator.status ?? "Working…") } }
                 } else if let error = coordinator.error {
                     Section {
-                        Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                        Label(error, systemImage: "exclamationmark.triangle.fill").ideckForeground(.red)
                         if let problem = coordinator.connectionProblem { jitConnectionActions(problem) }
                     }
                 } else if let status = coordinator.status {
-                    Section { Label(status, systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                    Section { Label(status, systemImage: "checkmark.circle.fill").ideckForeground(.green) }
                 }
                 if let txm = coordinator.txmPresent {
-                    Section { LabeledContent("TXM/SPTM", value: txm ? "Present" : "Not present") }
+                    Section { IDeckLabeledContent("TXM/SPTM", value: txm ? "Present" : "Not present") }
                 }
             }
             .navigationTitle("JIT setup")
@@ -684,6 +759,7 @@ struct JITSetupView: View {
                 }
             }
         }
+#if !IDECK_IOS14
         .fileImporter(isPresented: $importing,
                       allowedContentTypes: [.propertyList, .data]) { result in
             if case .success(let url) = result {
@@ -693,6 +769,9 @@ struct JITSetupView: View {
                                     level: .error)
             }
         }
+#endif
+#if !IDECK_IOS14
         .onAppear { coordinator.refreshPairingStatus() }
+#endif
     }
 }

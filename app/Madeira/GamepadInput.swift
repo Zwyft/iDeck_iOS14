@@ -109,7 +109,7 @@ final class GamepadInput: @unchecked Sendable {
         }
         // Player 1 is the first paired extended gamepad, as refreshControllers assigns slots.
         let first = GCController.controllers().first { $0.extendedGamepad != nil }
-        let sony = first?.extendedGamepad is GCDualSenseGamepad || first?.extendedGamepad is GCDualShockGamepad
+        let sony = GamepadCompat.isSonyPad(first?.extendedGamepad)
         let kind: String
         switch mode.value {
         case "dualsense", "generic": kind = mode.value
@@ -433,7 +433,7 @@ final class GamepadInput: @unchecked Sendable {
         if state.left_trigger > 25 { hid.buttons |= WINIOS_HIDPAD_L2 }
         if state.right_trigger > 25 { hid.buttons |= WINIOS_HIDPAD_R2 }
         if let live {
-            let touchpad = (live as? GCDualSenseGamepad)?.touchpadButton ?? (live as? GCDualShockGamepad)?.touchpadButton
+            let touchpad = GamepadCompat.touchpadButton(live)
             if touchpad?.isPressed == true { hid.buttons |= WINIOS_HIDPAD_TOUCHPAD }
         }
         if hidBatteryCountdown <= 0 {

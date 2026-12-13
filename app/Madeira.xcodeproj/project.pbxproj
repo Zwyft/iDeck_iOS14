@@ -147,6 +147,150 @@
 		A1000281 /* Winios/WiniosCursor.c in Sources */ = {isa = PBXBuildFile; fileRef = A2000281 /* Winios/WiniosCursor.c */; };
 		A1000245 /* TouchGamepad.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000245 /* TouchGamepad.swift */; };
 		A1000246 /* TouchControlPresets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000246 /* TouchControlPresets.swift */; };
+		C1101001 /* MadeiraDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000520 /* MadeiraDock.swift */; };
+		C1101002 /* MadeiraDockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000521 /* MadeiraDockView.swift */; };
+		C1101003 /* DockStartScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000650 /* DockStartScreen.swift */; };
+		C1101004 /* Onboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000530 /* Onboarding.swift */; };
+		C1101005 /* ConfigCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000540 /* ConfigCatalog.swift */; };
+		C1101006 /* ConfigCatalog.generated.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000541 /* ConfigCatalog.generated.swift */; };
+		C1101007 /* SteamGames.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000531 /* SteamGames.swift */; };
+		C1101008 /* LiquidMetal.metal in Sources */ = {isa = PBXBuildFile; fileRef = A2000900 /* LiquidMetal.metal */; };
+		C1101009 /* GlassSkin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000902 /* GlassSkin.swift */; };
+		C110100A /* LiquidMetalSkin.metal in Sources */ = {isa = PBXBuildFile; fileRef = A2000903 /* LiquidMetalSkin.metal */; };
+		C110100B /* AmbientGlow.metal in Sources */ = {isa = PBXBuildFile; fileRef = A2000904 /* AmbientGlow.metal */; };
+		C110100C /* SteamOwnedLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000601 /* SteamOwnedLibrary.swift */; };
+		C110100D /* SteamCloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000700 /* SteamCloud.swift */; };
+		C110100E /* SavesAndShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000710 /* SavesAndShortcuts.swift */; };
+		C110100F /* WineMono.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000711 /* WineMono.swift */; };
+		C1101010 /* SteamDownloadBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000602 /* SteamDownloadBackground.swift */; };
+		C1101011 /* SteamInstall.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000600 /* SteamInstall.swift */; };
+		C1101012 /* SwiftSteam/Content/ContentDecryptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000609 /* ContentDecryptor.swift */; };
+		C1101013 /* SwiftSteam/Content/DepotDownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200060A /* DepotDownloader.swift */; };
+		C1101014 /* SwiftSteam/Content/DepotManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200060B /* DepotManifest.swift */; };
+		C1101015 /* SwiftSteam/Install/AppManifestWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200060E /* AppManifestWriter.swift */; };
+		C1101016 /* SwiftSteam/chunk_zip.c in Sources */ = {isa = PBXBuildFile; fileRef = A200060F /* chunk_zip.c */; };
+		C1101017 /* SwiftSteam/lzma_shim.c in Sources */ = {isa = PBXBuildFile; fileRef = A2000610 /* lzma_shim.c */; };
+		C1101018 /* SwiftSteam/zstd_edu.c in Sources */ = {isa = PBXBuildFile; fileRef = A2000611 /* zstd_edu.c */; };
+		C1101019 /* SwiftSteam/Core/CMServerList.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000603 /* CMServerList.swift */; };
+		C110101A /* SwiftSteam/Core/LicenseListBox.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000604 /* LicenseListBox.swift */; };
+		C110101B /* SwiftSteam/Core/SteamConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000605 /* SteamConnection.swift */; };
+		C110101C /* SwiftSteam/Core/SteamMessageCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000606 /* SteamMessageCodec.swift */; };
+		C110101D /* SwiftSteam/Core/SteamProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000607 /* SteamProtocol.swift */; };
+		C110101E /* SwiftSteam/Core/SteamSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000608 /* SteamSession.swift */; };
+		C110101F /* SwiftSteam/Core/SteamCMSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000616 /* SteamCMSession.swift */; };
+		C1101020 /* SwiftSteam/Library/SteamAppInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200060C /* SteamAppInfo.swift */; };
+		C1101021 /* SwiftSteam/Library/SteamLibraryFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200060D /* SteamLibraryFetcher.swift */; };
+		C1101022 /* SteamKeyValues.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000522 /* SteamKeyValues.swift */; };
+		C1101023 /* SteamRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000523 /* SteamRuntime.swift */; };
+		C1101024 /* SteamUIExperiment.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000901 /* SteamUIExperiment.swift */; };
+		C1101025 /* Steam64Setup.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2640002 /* Steam64Setup.swift */; };
+		C1101026 /* Steam64ClientInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2640001 /* Steam64ClientInstaller.swift */; };
+		C1101027 /* DockInstallers.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000524 /* DockInstallers.swift */; };
+		C1101028 /* DockReset.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000913 /* DockReset.swift */; };
+		C1101029 /* SwiftSteam/SteamSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000510 /* SteamSignIn.swift */; };
+		C110102A /* SwiftSteam/SteamSignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000511 /* SteamSignInView.swift */; };
+		C110102B /* SwiftSteam/Auth/SteamAuthAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000512 /* SteamAuthAPI.swift */; };
+		C110102C /* SwiftSteam/Auth/SteamCredentialAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000513 /* SteamCredentialAuth.swift */; };
+		C110102D /* SwiftSteam/Auth/SteamQRAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000514 /* SteamQRAuth.swift */; };
+		C110102E /* SwiftSteam/Auth/SteamTokenStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000515 /* SteamTokenStore.swift */; };
+		C110102F /* SwiftSteam/Core/SteamError.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000516 /* SteamError.swift */; };
+		C1101030 /* SwiftSteam/Proto/SteamProtoMessages.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000517 /* SteamProtoMessages.swift */; };
+		C1101031 /* SwiftSteam/Helpers/SteamDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000518 /* SteamDevice.swift */; };
+		C1101032 /* SwiftSteam/Helpers/SteamLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000519 /* SteamLog.swift */; };
+		C1101033 /* MadeiraApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000001 /* MadeiraApp.swift */; };
+		C1101034 /* TouchGamepad.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000245 /* TouchGamepad.swift */; };
+		C1101035 /* TouchControlPresets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000246 /* TouchControlPresets.swift */; };
+		C1101036 /* Winios/WiniosGamepad.c in Sources */ = {isa = PBXBuildFile; fileRef = A2000244 /* Winios/WiniosGamepad.c */; };
+		C1101037 /* HardwareInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000203 /* HardwareInput.swift */; };
+		C1101038 /* Winios/WiniosCursor.c in Sources */ = {isa = PBXBuildFile; fileRef = A2000281 /* Winios/WiniosCursor.c */; };
+		C1101039 /* GamepadInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000243 /* GamepadInput.swift */; };
+		C110103A /* PadKeyboardMouse.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000260 /* PadKeyboardMouse.swift */; };
+		C110103B /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000002 /* ContentView.swift */; };
+		C110103C /* LogStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000003 /* LogStore.swift */; };
+		C110103D /* MadeiraConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000077 /* MadeiraConfig.swift */; };
+		C110103E /* LogPattern.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000200 /* LogPattern.swift */; };
+		C110103F /* LogTail.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000201 /* LogTail.swift */; };
+		C1101040 /* FPSOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000202 /* FPSOverlay.swift */; };
+		C1101041 /* LibraryBCD.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000213 /* LibraryBCD.swift */; };
+		C1101042 /* LibraryPrefs.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000914 /* LibraryPrefs.swift */; };
+		C1101043 /* GameProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000208 /* GameProfiles.swift */; };
+		C1101044 /* GameRecommendations.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000911 /* GameRecommendations.swift */; };
+		C1101045 /* GameRecommendationsApply.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000912 /* GameRecommendationsApply.swift */; };
+		C1101046 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000400 /* Library.swift */; };
+		C1101047 /* GuestDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000401 /* GuestDisplay.swift */; };
+		C1101048 /* JITAllocator.c in Sources */ = {isa = PBXBuildFile; fileRef = A2000004 /* JITAllocator.c */; };
+		C1101049 /* EntitlementChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000A /* EntitlementChecker.swift */; };
+		C110104A /* FEXBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = A200000B /* FEXBridge.mm */; };
+		C110104B /* WineServerBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = A200001E /* WineServerBridge.m */; };
+		C110104C /* WineProcessBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = A2000030 /* WineProcessBridge.m */; };
+		C110104D /* wine_stubs.c in Sources */ = {isa = PBXBuildFile; fileRef = A2000034 /* wine_stubs.c */; };
+		C110104E /* PrefixExtractor.c in Sources */ = {isa = PBXBuildFile; fileRef = A2000041 /* PrefixExtractor.c */; };
+		C110104F /* IOSDisplayShim.m in Sources */ = {isa = PBXBuildFile; fileRef = A2000050 /* IOSDisplayShim.m */; };
+		C1101050 /* Winios/Winios.m in Sources */ = {isa = PBXBuildFile; fileRef = A2000070 /* Winios/Winios.m */; };
+		C1101051 /* PadOutput.m in Sources */ = {isa = PBXBuildFile; fileRef = A2000247 /* PadOutput.m */; };
+		C1101052 /* StikJITHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000036 /* StikJITHelper.swift */; };
+		C1101053 /* JITSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000001 /* JITSetup.swift */; };
+		C1101054 /* JITNetwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000050 /* JITNetwork.swift */; };
+		C1101055 /* JITBuiltInHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000002 /* JITBuiltInHost.swift */; };
+		C1101056 /* JITBuiltInMessages.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000003 /* JITBuiltInMessages.swift */; };
+		C1101057 /* JITPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000040 /* JITPairing.swift */; };
+		C1101058 /* libFEXCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000010 /* libFEXCore.a */; };
+		C1101059 /* libFEXCore_Base.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000011 /* libFEXCore_Base.a */; };
+		C110105A /* libfmt.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000012 /* libfmt.a */; };
+		C110105B /* libcephes_128bit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000013 /* libcephes_128bit.a */; };
+		C110105C /* libxxhash.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000014 /* libxxhash.a */; };
+		C110105D /* libsoftfloat_3e.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000015 /* libsoftfloat_3e.a */; };
+		C110105E /* libc++.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000016 /* libc++.tbd */; };
+		C110105F /* libJemallocLibs.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000017 /* libJemallocLibs.a */; };
+		C1101060 /* libwineserver.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000020 /* libwineserver.a */; };
+		C1101061 /* libntdll_unix.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000032 /* libntdll_unix.a */; };
+		C1101062 /* IOKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000035 /* IOKit.framework */; };
+		C1101063 /* libz.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000042 /* libz.tbd */; };
+		C1101064 /* libdxmt_combined.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000051 /* libdxmt_combined.a */; };
+		C1101065 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000052 /* Metal.framework */; };
+		C1101066 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000053 /* QuartzCore.framework */; };
+		C1101067 /* MetalFX.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000054 /* MetalFX.framework */; };
+		C1101068 /* libsqlite3.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000055 /* libsqlite3.tbd */; };
+		C1101069 /* liblzma.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000615 /* liblzma.tbd */; };
+		C110106A /* libwin32u_unix.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000060 /* libwin32u_unix.a */; };
+		C110106B /* libgnutls.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000090 /* libgnutls.a */; };
+		C110106C /* libhogweed.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000091 /* libhogweed.a */; };
+		C110106D /* libnettle.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000092 /* libnettle.a */; };
+		C110106E /* libgmp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000093 /* libgmp.a */; };
+		C110106F /* libmadeira_rppairing.a in Frameworks */ = {isa = PBXBuildFile; fileRef = B2000041 /* libmadeira_rppairing.a */; };
+		C1101070 /* VideoToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000300 /* VideoToolbox.framework */; };
+		C1101071 /* CoreMedia.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000301 /* CoreMedia.framework */; };
+		C1101072 /* CoreVideo.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000302 /* CoreVideo.framework */; };
+		C1101073 /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000303 /* AudioToolbox.framework */; };
+		C1101074 /* CoreFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000304 /* CoreFoundation.framework */; };
+		C1101075 /* libavformat.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000305 /* libavformat.a */; };
+		C1101076 /* libavcodec.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000306 /* libavcodec.a */; };
+		C1101077 /* libswresample.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000307 /* libswresample.a */; };
+		C1101078 /* libavutil.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000308 /* libavutil.a */; };
+		C1101079 /* ExtensionFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B2000010 /* ExtensionFoundation.framework */; };
+		C110107A /* nls in Resources */ = {isa = PBXBuildFile; fileRef = A2000021 /* nls */; };
+		C110107B /* aarch64-windows in Resources */ = {isa = PBXBuildFile; fileRef = A2000033 /* aarch64-windows */; };
+		C110107C /* legal in Resources */ = {isa = PBXBuildFile; fileRef = A20000F1 /* legal */; };
+		C110107D /* arm64ec-windows in Resources */ = {isa = PBXBuildFile; fileRef = A2000080 /* arm64ec-windows */; };
+		C110107E /* i386-windows in Resources */ = {isa = PBXBuildFile; fileRef = A2000210 /* i386-windows */; };
+		C110107F /* d3d12 in Resources */ = {isa = PBXBuildFile; fileRef = A20000D1 /* d3d12 */; };
+		C1101080 /* licenses in Resources */ = {isa = PBXBuildFile; fileRef = A20000D2 /* licenses */; };
+		C1101081 /* x86_64-vcruntime in Resources */ = {isa = PBXBuildFile; fileRef = A2000081 /* x86_64-vcruntime */; };
+		C1101082 /* prefix-template.tar.gz in Resources */ = {isa = PBXBuildFile; fileRef = A2000040 /* prefix-template.tar.gz */; };
+		C1101083 /* Steam64Compatibility in Resources */ = {isa = PBXBuildFile; fileRef = B2640004 /* Steam64Compatibility */; };
+		C1101084 /* Steam64Packages.json in Resources */ = {isa = PBXBuildFile; fileRef = B2640003 /* Steam64Packages.json */; };
+		C1101085 /* cacert.pem in Resources */ = {isa = PBXBuildFile; fileRef = A2000094 /* cacert.pem */; };
+		C1101086 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A2000910 /* Assets.xcassets */; };
+		C1101087 /* madeira-jit.js in Resources */ = {isa = PBXBuildFile; fileRef = B2000004 /* madeira-jit.js */; };
+		C1101088 /* Madeira JIT.shortcut in Resources */ = {isa = PBXBuildFile; fileRef = B2000051 /* Madeira JIT.shortcut */; };
+		C1100001 /* GamepadCompat.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200002 /* GamepadCompat.swift */; };
+		C1101089 /* GamepadCompat.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200002 /* GamepadCompat.swift */; };
+		C1100002 /* GeometryCompat.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200003 /* GeometryCompat.swift */; };
+		C110108A /* GeometryCompat.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200003 /* GeometryCompat.swift */; };
+		C1100003 /* SwiftUICompat14.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200004 /* SwiftUICompat14.swift */; };
+		C110108C /* UICompat14.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200005 /* UICompat14.swift */; };
+		C1100004 /* UICompat14.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200005 /* UICompat14.swift */; };
+		C110108B /* SwiftUICompat14.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200004 /* SwiftUICompat14.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -340,6 +484,11 @@
 		A2000281 /* Winios/WiniosCursor.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "Winios/WiniosCursor.c"; sourceTree = "<group>"; };
 		A2000245 /* TouchGamepad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchGamepad.swift; sourceTree = "<group>"; };
 		A2000246 /* TouchControlPresets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchControlPresets.swift; sourceTree = "<group>"; };
+		C1200001 /* Madeira-iPad14.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Madeira-iPad14.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		C1200002 /* GamepadCompat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Compat14/GamepadCompat.swift"; sourceTree = "<group>"; };
+		C1200003 /* GeometryCompat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Compat14/GeometryCompat.swift"; sourceTree = "<group>"; };
+		C1200005 /* UICompat14.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Compat14/UICompat14.swift"; sourceTree = "<group>"; };
+		C1200004 /* SwiftUICompat14.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Compat14/SwiftUICompat14.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -465,6 +614,10 @@
 				A2000518 /* SteamDevice.swift */,
 				A2000519 /* SteamLog.swift */,
 				A2000001 /* MadeiraApp.swift */,
+				C1200002 /* GamepadCompat.swift */,
+				C1200003 /* GeometryCompat.swift */,
+				C1200005 /* UICompat14.swift */,
+				C1200004 /* SwiftUICompat14.swift */,
 				A2000245 /* TouchGamepad.swift */,
 				A2000246 /* TouchControlPresets.swift */,
 				A2000244 /* Winios/WiniosGamepad.c */,
@@ -534,6 +687,7 @@
 			children = (
 				A2000009 /* Madeira.app */,
 				B2000022 /* MadeiraJITHelper.appex */,
+				C1200001 /* Madeira-iPad14.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -666,6 +820,7 @@
 			targets = (
 				A5000001 /* Madeira */,
 				B5000001 /* MadeiraJITHelper */,
+				C1500001 /* Madeira-iPad14 */,
 			);
 		};
 /* End PBXProject section */
@@ -749,6 +904,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1000520 /* MadeiraDock.swift in Sources */,
+				C1100001 /* GamepadCompat.swift in Sources */,
+				C1100002 /* GeometryCompat.swift in Sources */,
+				C1100004 /* UICompat14.swift in Sources */,
+				C1100003 /* SwiftUICompat14.swift in Sources */,
 				A1000521 /* MadeiraDockView.swift in Sources */,
 				A1000650 /* DockStartScreen.swift in Sources */,
 				A1000530 /* Onboarding.swift in Sources */,
@@ -1094,6 +1253,8 @@
 			buildConfigurations = (
 				A8000001 /* Debug */,
 				A8000002 /* Release */,
+				C1800003 /* Debug-iPad14 */,
+				C1800004 /* Release-iPad14 */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -1117,6 +1278,399 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+		C1300002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C1101001,
+				C1101002,
+				C1101003,
+				C1101004,
+				C1101005,
+				C1101006,
+				C1101007,
+				C1101008,
+				C1101009,
+				C110100A,
+				C110100B,
+				C110100C,
+				C110100D,
+				C110100E,
+				C110100F,
+				C1101010,
+				C1101011,
+				C1101012,
+				C1101013,
+				C1101014,
+				C1101015,
+				C1101016,
+				C1101017,
+				C1101018,
+				C1101019,
+				C110101A,
+				C110101B,
+				C110101C,
+				C110101D,
+				C110101E,
+				C110101F,
+				C1101020,
+				C1101021,
+				C1101022,
+				C1101023,
+				C1101024,
+				C1101025,
+				C1101026,
+				C1101027,
+				C1101028,
+				C1101029,
+				C110102A,
+				C110102B,
+				C110102C,
+				C110102D,
+				C110102E,
+				C110102F,
+				C1101030,
+				C1101031,
+				C1101032,
+				C1101033,
+				C1101034,
+				C1101035,
+				C1101036,
+				C1101037,
+				C1101038,
+				C1101039,
+				C110103A,
+				C110103B,
+				C110103C,
+				C110103D,
+				C110103E,
+				C110103F,
+				C1101040,
+				C1101041,
+				C1101042,
+				C1101043,
+				C1101044,
+				C1101045,
+				C1101046,
+				C1101047,
+				C1101048,
+				C1101049,
+				C110104A,
+				C110104B,
+				C110104C,
+				C110104D,
+				C110104E,
+				C110104F,
+				C1101050,
+				C1101051,
+				C1101052,
+				C1101053,
+				C1101054,
+				C1101055,
+				C1101056,
+				C1101057,
+				C1101089,
+				C110108A,
+				C110108C,
+				C110108B,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1300001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C1101058,
+				C1101059,
+				C110105A,
+				C110105B,
+				C110105C,
+				C110105D,
+				C110105E,
+				C110105F,
+				C1101060,
+				C1101061,
+				C1101062,
+				C1101063,
+				C1101064,
+				C1101065,
+				C1101066,
+				C1101067,
+				C1101068,
+				C1101069,
+				C110106A,
+				C110106B,
+				C110106C,
+				C110106D,
+				C110106E,
+				C110106F,
+				C1101070,
+				C1101071,
+				C1101072,
+				C1101073,
+				C1101074,
+				C1101075,
+				C1101076,
+				C1101077,
+				C1101078,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1300003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C110107A,
+				C110107B,
+				C110107C,
+				C110107D,
+				C110107E,
+				C110107F,
+				C1101080,
+				C1101081,
+				C1101082,
+				C1101083,
+				C1101084,
+				C1101085,
+				C1101086,
+				C1101087,
+				C1101088,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C13000E2 /* Bundle Wine Mono */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle Wine Mono";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\n# Copy Wine Mono into the app (build/wine-mono/bundle.sh; inputs from build/wine-mono/fetch.sh,\n# see docs/BUILDING.md). Without build/wine-mono/wine-mono-<ver> the app is built without Mono.\nbash \"$SRCROOT/../build/wine-mono/bundle.sh\" \"$CODESIGNING_FOLDER_PATH/wine-mono\"\nbash \"$SRCROOT/../build/ideck-control/bundle.sh\" \"$CODESIGNING_FOLDER_PATH/ideck-control.exe\"\n";
+		};
+		C13000D1 /* Sign bundled dylibs */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Sign bundled dylibs";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# Licence texts bundled with the converter must match their sources (staged by\n# build/madeira-d3d12/fetch-converter.sh); stale copies fail the build.\nfor pair in COPYING:LICENSE-MADEIRA-GPL-3.0.txt LICENSE-EXCEPTION.md:LICENSE-MADEIRA-EXCEPTION.txt; do\n  src=\"$SRCROOT/../${pair%%:*}\"; dst=\"$CODESIGNING_FOLDER_PATH/licenses/${pair##*:}\"\n  if [ ! -f \"$dst\" ] || ! cmp -s \"$src\" \"$dst\"; then echo \"error: bundled ${pair##*:} is missing or stale; run build/stage-licenses.sh\"; exit 1; fi\ndone\n# A loose dylib copied as a resource is sealed by the bundle\n# signature but is not itself re-signed, and dyld will not load code\n# whose own signature does not match. Sign it with whatever identity\n# this configuration resolved to, rather than hardcoding one.\nDYLIB=\"$CODESIGNING_FOLDER_PATH/d3d12/libmetalirconverter.dylib\"\n[ -f \"$DYLIB\" ] || exit 0\nif [ -n \"$EXPANDED_CODE_SIGN_IDENTITY\" ] && [ \"$CODE_SIGNING_ALLOWED\" != \"NO\" ]; then\n  codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --timestamp=none \"$DYLIB\"\nelse\n  codesign --force --sign - \"$DYLIB\"\nfi\n";
+		};
+		C1800001 /* Debug-iPad14 */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Madeira/Madeira.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 4;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../FEX/FEXCore/include",
+					"$(SRCROOT)/../FEX/FEXHeaderUtils",
+					"$(SRCROOT)/../FEX/CodeEmitter",
+					"$(SRCROOT)/../FEX/External/fmt/include",
+					"$(SRCROOT)/../FEX/External/range-v3/include",
+					"$(SRCROOT)/../FEX/External/unordered_dense/include",
+					"$(SRCROOT)/../FEX/build-ios",
+					"$(SRCROOT)/../FEX/build-ios/include",
+					"$(SRCROOT)/../FEX/build-ios/FEXCore/Source",
+					"$(SRCROOT)/../FEX",
+				);
+				INFOPLIST_FILE = Madeira/Info.plist;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../FEX/build-ios/FEXCore/Source",
+					"$(SRCROOT)/../FEX/build-ios/External/fmt",
+					"$(SRCROOT)/../FEX/build-ios/External/cephes",
+					"$(SRCROOT)/../FEX/build-ios/External/xxhash/cmake_unofficial",
+					"$(SRCROOT)/../FEX/build-ios/External/SoftFloat-3e",
+					"$(SRCROOT)/Madeira",
+				);
+				MARKETING_VERSION = 0.1.3;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(MADEIRA_BUNDLE_IDENTIFIER)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Madeira/Madeira-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				IDECK_IOS14 = 1;
+				IPHONEOS_DEPLOYMENT_TARGET = 14.4;
+				TARGETED_DEVICE_FAMILY = 2;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG IDECK_IOS14";
+			};
+			name = "Debug-iPad14";
+		};
+		C1800002 /* Release-iPad14 */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Madeira/Madeira.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 4;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../FEX/FEXCore/include",
+					"$(SRCROOT)/../FEX/FEXHeaderUtils",
+					"$(SRCROOT)/../FEX/CodeEmitter",
+					"$(SRCROOT)/../FEX/External/fmt/include",
+					"$(SRCROOT)/../FEX/External/range-v3/include",
+					"$(SRCROOT)/../FEX/External/unordered_dense/include",
+					"$(SRCROOT)/../FEX/build-ios",
+					"$(SRCROOT)/../FEX/build-ios/include",
+					"$(SRCROOT)/../FEX/build-ios/FEXCore/Source",
+					"$(SRCROOT)/../FEX",
+				);
+				INFOPLIST_FILE = Madeira/Info.plist;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../FEX/build-ios/FEXCore/Source",
+					"$(SRCROOT)/../FEX/build-ios/External/fmt",
+					"$(SRCROOT)/../FEX/build-ios/External/cephes",
+					"$(SRCROOT)/../FEX/build-ios/External/xxhash/cmake_unofficial",
+					"$(SRCROOT)/../FEX/build-ios/External/SoftFloat-3e",
+					"$(SRCROOT)/Madeira",
+				);
+				MARKETING_VERSION = 0.1.3;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(MADEIRA_BUNDLE_IDENTIFIER)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Madeira/Madeira-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				IDECK_IOS14 = 1;
+				IPHONEOS_DEPLOYMENT_TARGET = 14.4;
+				TARGETED_DEVICE_FAMILY = 2;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) IDECK_IOS14";
+			};
+			name = "Release-iPad14";
+		};
+		C1800003 /* Debug-iPad14 */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MADEIRA_BUNDLE_IDENTIFIER = com.kuscholar.ideck.steamui;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				IPHONEOS_DEPLOYMENT_TARGET = 14.4;
+				IDECK_IOS14 = 1;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG IDECK_IOS14";
+			};
+			name = "Debug-iPad14";
+		};
+		C1800004 /* Release-iPad14 */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MADEIRA_BUNDLE_IDENTIFIER = com.kuscholar.ideck.steamui;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 14.4;
+				IDECK_IOS14 = 1;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) IDECK_IOS14";
+			};
+			name = "Release-iPad14";
+		};
+		C1700001 /* Build configuration list for PBXNativeTarget "Madeira-iPad14" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C1800001 /* Debug-iPad14 */,
+				C1800002 /* Release-iPad14 */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = "Debug-iPad14";
+		};
+
+		C1500001 /* Madeira-iPad14 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C1700001 /* Build configuration list for PBXNativeTarget "Madeira-iPad14" */;
+			buildPhases = (
+				C1300002 /* Sources */,
+				C1300001 /* Frameworks */,
+				C1300003 /* Resources */,
+				C13000E2 /* Bundle Wine Mono */,
+				C13000D1 /* Sign bundled dylibs */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "Madeira-iPad14";
+			productName = "Madeira-iPad14";
+			productReference = C1200001 /* Madeira-iPad14.app */;
+			productType = "com.apple.product-type.application";
+		};
 	};
 	rootObject = A6000001 /* Project object */;
 }

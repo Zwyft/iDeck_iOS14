@@ -335,7 +335,7 @@ struct SavesSection: View {
                 Label("Restore saves from a backup…", systemImage: "arrow.uturn.backward.circle")
             }
             .disabled(busy)
-            if let m = message { Text(m).font(.caption).foregroundStyle(.secondary) }
+            if let m = message { Text(m).font(.caption).ideckForeground(.secondary) }
         } header: {
             Text("Saves")
         } footer: {
@@ -355,26 +355,23 @@ struct SavesSection: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.zip]) { r in
             if case .success(let url) = r { pendingRestore = url }
         }
-        .confirmationDialog("Restore saves from \(pendingRestore?.lastPathComponent ?? "the backup")?",
-                            isPresented: Binding(get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }),
-                            titleVisibility: .visible) {
-            Button("Restore", role: .destructive) {
-                guard let url = pendingRestore else { return }
-                pendingRestore = nil
-                busy = true
-                DispatchQueue.global(qos: .userInitiated).async {
-                    let r = Swift.Result { try SaveBackup.restore(from: url) }
-                    DispatchQueue.main.async {
-                        busy = false
-                        switch r {
-                        case .success(let n): message = "\(n) files restored."
-                        case .failure(let e): message = e.localizedDescription
-                        }
-                    }
-                }
-            }
-        } message: {
-            Text("Files with the same names in C:\\users are overwritten.")
-        }
+        .ideckConfirmationDialog("Restore saves from \(pendingRestore?.lastPathComponent ?? "the backup")?",
+                                 isPresented: Binding(get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }),
+                                 message: "Files with the same names in C:\\users are overwritten.",
+                                 actions: [.init("Restore", role: .destructive) {
+                                     guard let url = pendingRestore else { return }
+                                     pendingRestore = nil
+                                     busy = true
+                                     DispatchQueue.global(qos: .userInitiated).async {
+                                         let r = Swift.Result { try SaveBackup.restore(from: url) }
+                                         DispatchQueue.main.async {
+                                             busy = false
+                                             switch r {
+                                             case .success(let n): message = "\(n) files restored."
+                                             case .failure(let e): message = e.localizedDescription
+                                             }
+                                         }
+                                     }
+                                 }])
     }
 }

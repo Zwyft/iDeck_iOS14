@@ -69,13 +69,13 @@ struct AllSettingsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        IDeckNavigationStack {
             List {
                 Section {
                     Text("Every other option Madeira reads from madeira.cfg. JIT pool, video memory, the swap tier, the sync engine and eco mode are in Settings › Memory & sync. Most options are read when Madeira starts, so close it from the app switcher after a change. Default leaves the option out of the file. Swipe left on a row to reset it.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).ideckForeground(.secondary)
                     if changed {
-                        Text("Restart Madeira (close it from the app switcher) for changes to apply.").font(.footnote).foregroundStyle(.orange)
+                        Text("Restart Madeira (close it from the app switcher) for changes to apply.").font(.footnote).ideckForeground(.orange)
                     }
                 }
                 ForEach(ConfigCatalog.categories, id: \.self) { category in
@@ -101,9 +101,9 @@ struct AllSettingsView: View {
                 }
                 Section {
                     TextField("key, or env.NAME", text: $newKey)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled().font(.body.monospaced())
+                        .ideckTextInputAutocapitalization().autocorrectionDisabled().font(.system(.body, design: .monospaced))
                     TextField("value", text: $newValue)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled().font(.body.monospaced())
+                        .ideckTextInputAutocapitalization().autocorrectionDisabled().font(.system(.body, design: .monospaced))
                     Button("Add to madeira.cfg") {
                         let k = newKey.trimmingCharacters(in: .whitespaces)
                         guard !k.isEmpty, !k.contains("="), !k.hasPrefix("#") else { return }
@@ -115,7 +115,7 @@ struct AllSettingsView: View {
                     Text("For anything not listed, such as env.FEX_TSOENABLED = 1.")
                 }
             }
-            .searchable(text: $search, prompt: "Search options")
+            .ideckSearchable(text: $search, prompt: "Search options")
             .navigationTitle("All settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -129,23 +129,27 @@ struct ConfigOptionRow: View {
     let option: ConfigOption
     @Binding var value: String?
     @State private var draft = ""
+#if IDECK_IOS14
+    @State private var editing = false
+#else
     @FocusState private var editing: Bool
+#endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             control
             if !option.note.isEmpty {
-                Text(option.note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(option.note).font(.caption).ideckForeground(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
-                if !option.title.isEmpty { Text(option.key).font(.caption2.monospaced()) }
+                if !option.title.isEmpty { Text(option.key).font(.system(.caption2, design: .monospaced)) }
                 if !option.defaultValue.isEmpty { Text("default \(option.defaultValue)").font(.caption2) }
-                if value != nil { Text("set").font(.caption2.weight(.semibold)).foregroundStyle(.tint) }
+                if value != nil { Text("set").font(.caption2.weight(.semibold)).ideckForegroundTint() }
             }
-            .foregroundStyle(.secondary)
+            .ideckForeground(.secondary)
         }
-        .swipeActions {
-            if value != nil { Button("Reset", role: .destructive) { value = nil; draft = "" } }
+        .ideckRowActions {
+            if value != nil { IDeckDestructiveButton("Reset") { value = nil; draft = "" } }
         }
     }
 
@@ -167,19 +171,28 @@ struct ConfigOptionRow: View {
             HStack {
                 Text(option.displayTitle).lineLimit(2)
                 Spacer(minLength: 12)
-                TextField("Default", text: $draft)
+                draftField
                     .multilineTextAlignment(.trailing)
                     .keyboardType(option.kind == .int ? .numbersAndPunctuation : .default)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .font(.body.monospaced())
-                    .focused($editing)
-                    .onSubmit { value = draft }
+                    .ideckTextInputAutocapitalization().autocorrectionDisabled()
+                    .font(.system(.body, design: .monospaced))
+                    .ideckFocused($editing)
+                    .ideckOnSubmit { value = draft }
                     .frame(maxWidth: 170)
             }
             .onAppear { draft = value ?? "" }
-            .onChange(of: value) { _, v in if !editing { draft = v ?? "" } }
-            .onChange(of: editing) { _, on in if !on, draft != (value ?? "") { value = draft } }
+            .ideckOnChange(of: value) { v in if !editing { draft = v ?? "" } }
+            .ideckOnChange(of: editing) { on in if !on, draft != (value ?? "") { value = draft } }
         }
+    }
+
+    /// The text field: it saves on Return (iOS 15) or when the keyboard closes.
+    private var draftField: some View {
+#if IDECK_IOS14
+        TextField("Default", text: $draft, onEditingChanged: { if !$0, draft != (value ?? "") { value = draft } })
+#else
+        TextField("Default", text: $draft)
+#endif
     }
 }
 
@@ -213,7 +226,7 @@ struct SettingsSearchResults: View {
         let hits = self.hits
         Section {
             if hits.isEmpty {
-                Text("No other options match \u{201C}\(query)\u{201D}.").foregroundStyle(.secondary)
+                Text("No other options match \u{201C}\(query)\u{201D}.").ideckForeground(.secondary)
             }
             ForEach(hits.prefix(Self.limit)) { ConfigOptionRow(option: $0, value: binding($0.key)) }
         } header: {
@@ -225,6 +238,6 @@ struct SettingsSearchResults: View {
                 Text("Most options are read when Madeira starts: close it from the app switcher after a change.")
             }
         }
-        .onChange(of: refresh) { _, _ in values = MadeiraConfig.all() }
+        .ideckOnChange(of: refresh) { _ in values = MadeiraConfig.all() }
     }
 }

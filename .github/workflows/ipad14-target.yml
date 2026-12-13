@@ -1,0 +1,104 @@
+name: iPadOS 14 target
+
+# The iPadOS 14 app is a second target (Madeira-iPad14) with its own copy of the
+# app's build phases. This job fails when a Swift file is added to, or removed
+# from, one target's Sources phase without the other.
+on:
+  push:
+    paths:
+      - app/Madeira.xcodeproj/project.pbxproj
+      - app/Madeira/**
+      - tools/check-ipad14-target.py
+      - build/**
+      - .github/workflows/ipad14-target.yml
+  pull_request:
+    paths:
+      - app/Madeira.xcodeproj/project.pbxproj
+      - app/Madeira/**
+      - tools/check-ipad14-target.py
+      - build/**
+      - .github/workflows/ipad14-target.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ipad14-target-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  source-list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Check the two targets compile the same sources
+        run: python3 tools/check-ipad14-target.py
+
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Use the newest Xcode
+        run: |
+          newest=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
+          xcodebuild -version
+      - name: Build the Madeira-iPad14 target
+        run: |
+          xcodebuild -project app/Madeira.xcodeproj \
+            -target Madeira-iPad14 \
+            -configuration Debug-iPad14 \
+            -sdk iphonesimulator \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+  # Prove the MADEIRA_IOS_MIN switch on the two short native scripts: build them
+  # for iPadOS 14.4, read the target back out of each CMake cache, then check
+  # that a run for another target stops on the cache guard.
+  native-14:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Fetch FEX and its nested repositories
+        run: git submodule update --init --recursive FEX
+      - name: Clone freetype 2.13.3
+        run: |
+          git clone --depth 1 --branch VER-2-13-3 \
+            https://github.com/freetype/freetype.git research/freetype
+      - name: Build freetype for iPadOS 14.4
+        env:
+          MADEIRA_IOS_MIN: "14.4"
+        run: bash build/freetype-ios/build.sh
+      - name: Build FEX for iPadOS 14.4
+        env:
+          MADEIRA_IOS_MIN: "14.4"
+        run: bash build/fex-ios/build.sh
+      - name: Check both CMake caches say 14.4
+        run: |
+          for cache in build/freetype-ios/build/CMakeCache.txt FEX/build-ios/CMakeCache.txt; do
+            line=$(grep '^CMAKE_OSX_DEPLOYMENT_TARGET:' "$cache")
+            echo "$cache: $line"
+            case "$line" in
+              *=14.4) ;;
+              *) echo "::error::$cache does not target 14.4"; exit 1 ;;
+            esac
+          done
+      - name: Check the cache guard stops another target
+        run: |
+          for script in build/freetype-ios/build.sh build/fex-ios/build.sh; do
+            if MADEIRA_IOS_MIN=17.0 bash "$script"; then
+              echo "::error::$script reused a 14.4 tree for 17.0"; exit 1
+            fi
+            echo "$script stopped as it should"
+          done

@@ -1421,9 +1421,9 @@ enum LibraryRendererBadge {
 struct LibraryLargeTitle: ToolbarContent {
     var body: some ToolbarContent {
         if #available(iOS 26.0, *) {
-            ToolbarItem(placement: .topBarLeading) { LibraryTitleText() }.sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .ideckLeading) { LibraryTitleText() }.sharedBackgroundVisibility(.hidden)
         } else {
-            ToolbarItem(placement: .topBarLeading) { LibraryTitleText() }
+            ToolbarItem(placement: .ideckLeading) { LibraryTitleText() }
         }
     }
 }
@@ -1442,8 +1442,8 @@ struct LibraryTitleText: View {
             Text(LibraryHeaderAlignment.title).accessibilityAddTraits(.isHeader)
             Image(systemName: jit ? "bolt.fill" : "bolt")
                 .font(.system(size: LibraryHeaderAlignment.titleFont().pointSize * 0.53, weight: .thin))
-                .foregroundStyle(jit ? Color.accentColor : Color.primary)
-                .contentTransition(.symbolEffect(.replace))
+                .ideckForeground(jit ? Color.accentColor : Color.primary)
+                .ideckSymbolReplace()
                 .alignmentGuide(.firstTextBaseline) { d in d.height / 2 + LibraryHeaderAlignment.titleFont().capHeight / 2 }
                 .accessibilityLabel(jit ? "JIT enabled" : "JIT not enabled")
         }
@@ -1724,14 +1724,14 @@ struct LibraryArtwork: View {
     var body: some View {
         GeometryReader { geometry in
         ZStack {
-            Color(uiColor: .secondarySystemFill)
-            Image(systemName: entry.desktop == true ? "desktopcomputer" : "gamecontroller.fill").font(.largeTitle).foregroundStyle(.secondary)
+            Color.ideckUI(.secondarySystemFill)
+            Image(systemName: entry.desktop == true ? "desktopcomputer" : "gamecontroller.fill").font(.largeTitle).ideckForeground(.secondary)
             if let name = entry.coverFile,
                let image = UIImage(contentsOfFile: LibraryModel.documents.appendingPathComponent("madeira-art/" + URL(fileURLWithPath: name).lastPathComponent).path) {
                 Image(uiImage: image).resizable().scaledToFill()
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .center).clipped()
             } else if let id = entry.steamID ?? entry.steamAppID {   // a store match, else the Steam game itself
-                AsyncImage(url: backdrop ? SteamCatalog.hero(id) : SteamCatalog.cover(id)) { image in
+                IDeckAsyncImageWithPlaceholder(url: backdrop ? SteamCatalog.hero(id) : SteamCatalog.cover(id)) { image in
                     image.resizable().scaledToFill()
                         .frame(width: geometry.size.width, height: geometry.size.height, alignment: .center).clipped()
                 } placeholder: { Color.clear }
@@ -1944,8 +1944,8 @@ struct AmbientGlow: View {
         // A game that is not installed throws a fainter, less vivid light.
         let strength = (dark ? 0.92 : 0.8) * (dimmed ? 0.3 : 1)
         let plain = layer(0, false, frame: frame), turned = layer(180, false, frame: frame), mirrored = layer(0, true, frame: frame)
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
+        IDeckTimeline(interval: 1.0 / 30, paused: reduceMotion) { date in
+            let t = date.timeIntervalSinceReferenceDate
             let f = movie.frame(at: reduceMotion ? 0 : t)
             ZStack {
                 plain
@@ -2036,7 +2036,7 @@ private struct AmbientGlowCard: View {
             }
         }
         .position(x: frame.midX, y: frame.midY)
-        .task(id: item.id) { if image == nil { image = await AmbientArtwork.load(item) } }
+        .ideckTask(id: item.id) { if image == nil { image = await AmbientArtwork.load(item) } }
     }
 }
 
@@ -2108,9 +2108,9 @@ struct LiquidMetalFill: View {
 
     var body: some View {
         GeometryReader { geometry in
-            TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { context in
+            IDeckTimeline(interval: 1.0 / 60, paused: reduceMotion) { date in
                 // Kept small, so the shader's float time stays precise.
-                let time = Float(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600))
+                let time = Float(date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600))
                 Rectangle()
                     .colorEffect(ShaderLibrary.liquidMetal(.float2(geometry.size), .float(reduceMotion ? 0 : time),
                                                            .float(Float(displayScale)), .float(scheme == .light ? 1 : 0)))
@@ -2167,7 +2167,7 @@ struct LibraryBadges: View {
     /// A state pill after the format pills (a Steam game's "Update").
     var note: String? = nil
     var body: some View {
-        ViewThatFits(in: .horizontal) {
+        IDeckViewThatFits {
             HStack(spacing: 4) { format; size }
             VStack(alignment: .leading, spacing: 4) { format; size }
         }
@@ -2186,7 +2186,7 @@ struct LibraryBadges: View {
     private func badge(_ text: String) -> some View {
         Text(text).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
             .padding(.horizontal, 5).padding(.vertical, 4)
-            .background(.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+            .ideckBackground(.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
     }
 }
 
@@ -2202,7 +2202,7 @@ struct LibraryStatus: View {
             badge("JIT", jit)
             badge("Memory+", memory)
             if jit && memory {
-                Text("Ready to play").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                Text("Ready to play").font(.footnote.weight(.semibold)).ideckForeground(.secondary)
                     .padding(.leading, 4)
             }
         }
@@ -2211,12 +2211,12 @@ struct LibraryStatus: View {
     private func badge(_ label: String, _ enabled: Bool) -> some View {
         HStack(spacing: 4) {
             Image(systemName: enabled ? "checkmark.circle.fill" : "xmark.circle.fill")
-                .foregroundStyle(enabled ? Color.green : Color.red)
-            Text(label).foregroundStyle(enabled ? .primary : .secondary)
+                .ideckForeground(enabled ? Color.green : Color.red)
+            Text(label).ideckForeground(enabled ? .primary : .secondary)
         }
         .font(.footnote)
         .padding(.horizontal, 8).padding(.vertical, 4)
-        .background((enabled ? Color.green : Color.red).opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+        .ideckBackground((enabled ? Color.green : Color.red).opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
         .accessibilityElement(children: .ignore).accessibilityLabel("\(label): \(enabled ? "enabled" : "unavailable")")
     }
     private func update() { jit = StikJITHelper.ready; memory = EntitlementStatus.check().increasedMemory }
@@ -2237,8 +2237,8 @@ struct LibrarySectionHeader<Trailing: View>: View {
                 } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(title).font(.title2.bold())
-                        if let count, count > 0 { Text("\(count)").font(.subheadline).foregroundStyle(.secondary) }
-                        Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        if let count, count > 0 { Text("\(count)").font(.subheadline).ideckForeground(.secondary) }
+                        Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).ideckForeground(.secondary)
                             .rotationEffect(.degrees(collapsed.wrappedValue ? 0 : 90))
                     }.contentShape(Rectangle()).frame(minHeight: 44)
                 }.buttonStyle(.plain)
@@ -2250,7 +2250,7 @@ struct LibrarySectionHeader<Trailing: View>: View {
         } else {
             HStack(alignment: .firstTextBaseline) {
                 Text(title).font(.title2.bold())
-                if let count, count > 0 { Text("\(count)").font(.subheadline).foregroundStyle(.secondary) }
+                if let count, count > 0 { Text("\(count)").font(.subheadline).ideckForeground(.secondary) }
                 Spacer()
                 trailing
             }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
@@ -2459,9 +2459,9 @@ struct LibraryGroupedGames<LocalCell: View>: View {
         VStack(alignment: .leading, spacing: 24) {
             if groups.isEmpty {
                 if search.isEmpty {
-                    ContentUnavailableView("Make yourself at home", systemImage: "gamecontroller", description: Text("Copy a game's folder into Madeira › wine › drive_c with the Files app, then tap + and choose its .exe."))
+                    IDeckContentUnavailableView("Make yourself at home", systemImage: "gamecontroller", description: Text("Copy a game's folder into Madeira › wine › drive_c with the Files app, then tap + and choose its .exe."))
                 } else {
-                    Text("No games match your search.").foregroundStyle(.secondary)
+                    Text("No games match your search.").ideckForeground(.secondary)
                 }
             }
             ForEach(groups) { group in
@@ -2484,7 +2484,7 @@ struct LibraryGroupedGames<LocalCell: View>: View {
             steamGames.refresh()
             if SteamOwnedLibrary.enabled { steam.start(); steam.reconcileSession() }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .ideckOnChange(of: scenePhase) { phase in
             if phase == .active { steamGames.refresh(); if SteamOwnedLibrary.enabled { steam.reconcileSession() } }
         }
         .sheet(item: $steamSheet) { selection in
@@ -2493,9 +2493,10 @@ struct LibraryGroupedGames<LocalCell: View>: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { open(entry) }
             }
         }
-        .alert("Steam", isPresented: Binding(get: { steam.error != nil }, set: { if !$0 { steam.error = nil } })) {
-            Button("OK", role: .cancel) { steam.error = nil }
-        } message: { Text(steam.error ?? "") }
+        .ideckAlert("Steam",
+                    isPresented: Binding(get: { steam.error != nil }, set: { if !$0 { steam.error = nil } }),
+                    message: steam.error ?? "",
+                    actions: [.init("OK", role: .cancel) { steam.error = nil }])
     }
 
     private func collapsedBinding(_ key: String) -> Binding<Bool> {
@@ -2605,13 +2606,21 @@ struct LibraryView: View {
                 return nil
             }
     }
+    /// The connected controller and its buttons, along the bottom edge.
+    @ViewBuilder private var controllerHint: some View {
+        if controller.connected {
+            Label("\(controller.name) · A Select · B Back · LB/RB Tabs", systemImage: "gamecontroller.fill")
+                .font(.caption).padding(8).frame(maxWidth: .infinity).ideckMaterialBackground(.ultraThin)
+        }
+    }
+
     var body: some View {
         // The system tab bar: on iOS 26 it is the floating Liquid Glass bar whose
         // glass selection slides between the tabs and follows a drag. Icons only; the
         // names stay for VoiceOver.
         TabView(selection: Binding(get: { tab }, set: { switchTab(to: $0) })) {
             library
-                .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+                .background(Color.ideckUI(.systemGroupedBackground).ignoresSafeArea())
                 .tabItem { Image(systemName: "square.grid.2x2.fill").accessibilityLabel("Library") }
                 .tag(0)
             settings
@@ -2630,12 +2639,11 @@ struct LibraryView: View {
         // The trailing glass group changes with the tab (switchTab animates it),
         // which iOS 26 draws as a Liquid Glass morph between the two.
         .navigationTitle("")
-        .safeAreaInset(edge: .bottom) {
-            if controller.connected {
-                Label("\(controller.name) · A Select · B Back · LB/RB Tabs", systemImage: "gamecontroller.fill")
-                    .font(.caption).padding(8).frame(maxWidth: .infinity).background(.ultraThinMaterial)
-            }
-        }
+#if IDECK_IOS14
+        .overlay(alignment: .bottom) { controllerHint.padding(.bottom, 8) }
+#else
+        .safeAreaInset(edge: .bottom) { controllerHint }
+#endif
         .toolbar {
             LibraryLargeTitle()
             if tab == 0 { libraryToolbar } else { settingsToolbar }
@@ -2643,11 +2651,11 @@ struct LibraryView: View {
         // On the tab view, not inside one tab's page: an alert attached to the Library
         // page cannot present while Settings is showing, so an error raised there (its
         // Enable JIT, for one) waited until the Library tab came back.
-        .alert(jitProblem == nil ? "Library" : "Couldn't Enable JIT",
-               isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
-            if let jitProblem { jitConnectionActions(jitProblem, retry: enableJIT) { model.error = nil } }
-            Button("OK", role: .cancel) { model.error = nil }
-        } message: { Text(model.error ?? "") }
+        .ideckAlert(jitProblem == nil ? "Library" : "Couldn't Enable JIT",
+                    isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } }),
+                    message: model.error ?? "",
+                    actions: (jitProblem.map { jitConnectionActionList($0, retry: enableJIT) { model.error = nil } } ?? [])
+                        + [.init("OK", role: .cancel) { model.error = nil }])
         .fullScreenCover(isPresented: $onboarding.presented) { OnboardingView() }
         .onAppear {
             // An ended desktop session's surface never stays over the library.
@@ -2669,7 +2677,7 @@ struct LibraryView: View {
         }
     }
     @ToolbarContentBuilder private var libraryToolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItem(placement: .ideckTrailing) {
             Menu {
                 Picker("Library layout", selection: $layout) {
                     Label("Cards", systemImage: "square.grid.2x2").tag("cards")
@@ -2691,10 +2699,10 @@ struct LibraryView: View {
                 }
             } label: { Label("Library options", systemImage: "line.3.horizontal.decrease") }
         }
-        ToolbarItem(placement: .topBarTrailing) { Button { browser = true } label: { Label("Add executable", systemImage: "plus") } }
+        ToolbarItem(placement: .ideckTrailing) { Button { browser = true } label: { Label("Add executable", systemImage: "plus") } }
     }
     @ToolbarContentBuilder private var settingsToolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItem(placement: .ideckTrailing) {
             Button(action: enableJIT) {
                 HStack(spacing: 6) {
                     Text("Enable JIT")
@@ -2779,11 +2787,9 @@ struct LibraryView: View {
                 }
             }
         }
-        .alert("Restart Madeira", isPresented: $restartNotice) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Close Madeira from the app switcher and open it again to switch interfaces.")
-        }
+        .ideckAlert("Restart Madeira", isPresented: $restartNotice,
+                    message: "Close Madeira from the app switcher and open it again to switch interfaces.",
+                    actions: [.init("OK", role: .cancel)])
         // The Settings sheets hang off the Form, never off one of its rows: a Form
         // may rebuild its rows while a sheet slides up over it, and a sheet whose
         // owning row is rebuilt closes again at once.
@@ -2807,7 +2813,7 @@ struct LibraryView: View {
                             // halo of the other tone for the moments a highlight passes under it.
                             let light = colorScheme == .light
                             Label("Desktop", systemImage: "desktopcomputer")
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(light ? .black : .white)
+                                .font(.subheadline.weight(.semibold)).ideckForeground(light ? .black : .white)
                                 .shadow(color: (light ? Color.white : .black).opacity(0.75), radius: 2.5)
                                 .padding(.horizontal, 14).frame(minHeight: 44)
                                 .background(LiquidMetalFill())
@@ -2817,7 +2823,7 @@ struct LibraryView: View {
                         } else {
                             Label("Desktop", systemImage: "desktopcomputer")
                                 .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 44)
-                                .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                                .ideckBackground(Color.ideckUI(.secondarySystemGroupedBackground), in: Capsule())
                         }
                     }.buttonStyle(.plain)
                         .animation(UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.4), value: liquidMetal.on)
@@ -2856,7 +2862,7 @@ struct LibraryView: View {
                             Text(search.isEmpty
                                  ? "Copy a game's folder into Madeira › wine › drive_c with the Files app, then tap + and choose its .exe."
                                  : "No other games match your search.")
-                                .foregroundStyle(.secondary)
+                                .ideckForeground(.secondary)
                         } else {
                             cells(entries, width: viewport.size.width)
                         }
@@ -2866,7 +2872,7 @@ struct LibraryView: View {
                                           part: steamFirst ? .notInstalled : .all, focused: controller.connected ? focused : nil, open: { selected = $0 })
                     }
                 } else if model.entries.filter({ $0.desktop != true && $0.steamAppID == nil }).isEmpty {
-                    ContentUnavailableView("Make yourself at home", systemImage: "gamecontroller", description: Text("Copy a game's folder into Madeira › wine › drive_c with the Files app, then tap + and choose its .exe."))
+                    IDeckContentUnavailableView("Make yourself at home", systemImage: "gamecontroller", description: Text("Copy a game's folder into Madeira › wine › drive_c with the Files app, then tap + and choose its .exe."))
                 } else {
                     cells(entries, width: viewport.size.width)
                 }
@@ -2876,7 +2882,9 @@ struct LibraryView: View {
             .backgroundPreferenceValue(AmbientGlowKey.self) { AmbientGlowLayer(items: $0) }
             .padding(16).frame(maxWidth: 1100).frame(maxWidth: .infinity)
         }
+        #if !IDECK_IOS14
         .refreshable { await SteamGamesSection.refresh() }
+#endif
         .onReceive(controller.commands) { command in
             guard tab == 0, selected == nil, !browser, !onboarding.presented else { return }
             let items = focusOrder
@@ -2893,7 +2901,7 @@ struct LibraryView: View {
             }
         }
         .sheet(isPresented: $browser) {
-            NavigationStack { ExecutableBrowser(folder: LibraryModel.drive) { entry in
+            IDeckNavigationStack { ExecutableBrowser(folder: LibraryModel.drive) { entry in
                 // madeira-bcd: the page shows the entry as stored, with its recommended settings.
                 model.save(entry); browser = false; selected = model.entries.first { $0.id == entry.id } ?? entry
             } }
@@ -2911,23 +2919,23 @@ struct LibraryView: View {
                 }
             })
         }
-        .onChange(of: model.current) { _, current in if current != nil { selected = nil } }
-        .onChange(of: model.error) { _, error in if error != nil { selected = nil } }
-        .onChange(of: model.restartNotice) { _, notice in if notice != nil { selected = nil } }
-        .onChange(of: model.jitNotice) { _, notice in if notice != nil { selected = nil } }
-        .onChange(of: model.cloudNotice) { _, notice in if notice != nil { selected = nil } }
-        .onChange(of: jit.showSetup) { _, show in if show { selected = nil } }
-        .onChange(of: model.showDetail) { _, id in
+        .ideckOnChange(of: model.current) { current in if current != nil { selected = nil } }
+        .ideckOnChange(of: model.error) { error in if error != nil { selected = nil } }
+        .ideckOnChange(of: model.restartNotice) { notice in if notice != nil { selected = nil } }
+        .ideckOnChange(of: model.jitNotice) { notice in if notice != nil { selected = nil } }
+        .ideckOnChange(of: model.cloudNotice) { notice in if notice != nil { selected = nil } }
+        .ideckOnChange(of: jit.showSetup) { show in if show { selected = nil } }
+        .ideckOnChange(of: model.showDetail) { id in
             guard let id else { return }
             model.showDetail = nil
             selected = model.entries.first { $0.id == id }
         }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { model.refreshFlag() } }
+        .ideckOnChange(of: scenePhase) { phase in if phase == .active { model.refreshFlag() } }
         .onAppear {
             if focused == nil { focused = LibraryEntry.desktopID }
             GlassSkin.shared.start()   // liquid metal on the navigation bar's glass pills
         }
-        .onChange(of: focused) { _, id in
+        .ideckOnChange(of: focused) { id in
             if let id { withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.2)) { reader.scrollTo(id, anchor: .center) } }
         }
         }
@@ -2947,18 +2955,18 @@ struct LibraryView: View {
                         LibraryArtwork(entry: entry).frame(width: 28, height: 42).clipShape(RoundedRectangle(cornerRadius: 5))
                         Text(entry.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                         Spacer(minLength: 6)
-                        LibraryBadges(entry: entry).foregroundStyle(.secondary).fixedSize()
+                        LibraryBadges(entry: entry).ideckForeground(.secondary).fixedSize()
                     }.padding(.horizontal, 8).padding(.vertical, 5)
-                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+                        .ideckBackground(Color.ideckUI(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
                 } else if list {
                     HStack(spacing: 14) {
                         LibraryArtwork(entry: entry).frame(width: 48, height: 72).clipShape(RoundedRectangle(cornerRadius: 8))
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(entry.title).font(.headline).lineLimit(2); LibraryBadges(entry: entry).foregroundStyle(.secondary)
+                            Text(entry.title).font(.headline).lineLimit(2); LibraryBadges(entry: entry).ideckForeground(.secondary)
                         }
                         Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                    }.padding(10).background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).ideckForeground(.tertiary)
+                    }.padding(10).ideckBackground(Color.ideckUI(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         LibraryArtwork(entry: entry).aspectRatio(2.0 / 3.0, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 12))
@@ -2966,14 +2974,14 @@ struct LibraryView: View {
                                 AmbientGlowItem(id: "entry-\(entry.id)", seed: entry.id.hashValue, art: .library(entry), pressed: pressed, bounds: bounds)
                             })
                         Text(entry.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                        LibraryBadges(entry: entry).foregroundStyle(.secondary)
+                        LibraryBadges(entry: entry).ideckForeground(.secondary)
                     }.padding(4)
                 }
-            }.foregroundStyle(.primary)
+            }.ideckForeground(.primary)
         }.libraryCardButtonStyle(grid: !list)
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(focused == entry.id && controller.connected ? Color.accentColor : .clear, lineWidth: 2))
             .id(entry.id)
-            .task(id: entry.id, priority: .utility) { await model.refreshMetadata(entry.id) }
+            .ideckTask(id: entry.id, priority: .utility) { await model.refreshMetadata(entry.id) }
     }
 }
 
@@ -2985,7 +2993,7 @@ struct ExecutableBrowser: View {
     @State private var error: String?
     var body: some View {
         List {
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { Text(error).ideckForeground(.red) }
             ForEach(files, id: \.path) { file in
                 if file.hasDirectoryPath {
                     NavigationLink { ExecutableBrowser(folder: file, select: select) } label: { Label(file.lastPathComponent, systemImage: "folder") }
@@ -2995,10 +3003,10 @@ struct ExecutableBrowser: View {
                     }
                 }
             }
-            if files.isEmpty && error == nil { Text("No executables here. Copy files into Madeira/wine/drive_c using Files.").foregroundStyle(.secondary) }
+            if files.isEmpty && error == nil { Text("No executables here. Copy files into Madeira/wine/drive_c using Files.").ideckForeground(.secondary) }
         }.navigationTitle(folder.lastPathComponent)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
-        .task {
+        .ideckTask {
             do {
                 // ml1163: .bat and .cmd files are listed too (they run through cmd.exe).
                 files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)
@@ -3013,8 +3021,8 @@ private struct LibraryPlayStyle: ButtonStyle {
     var pending: Bool
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.padding(.horizontal, 18).padding(.vertical, 10)
-            .foregroundStyle(.white)
-            .background(pending || configuration.isPressed ? Color(uiColor: .darkGray) : .accentColor,
+            .ideckForeground(.white)
+            .ideckBackground(pending || configuration.isPressed ? Color.ideckUI(.darkGray) : .accentColor,
                         in: RoundedRectangle(cornerRadius: 14))
     }
 }
@@ -3114,7 +3122,7 @@ struct LibraryDetail: View {
         }
     }
     var body: some View {
-        NavigationStack {
+        IDeckNavigationStack {
             Form {
                 Section {
                     HStack(spacing: 20) {
@@ -3123,9 +3131,9 @@ struct LibraryDetail: View {
                             Text(entry.title).font(.title2.bold())
                             LibraryBadges(entry: entry)
                             if let appID = entry.steamAppID, let summary = SteamOwnedLibrary.shared.playtime[appID]?.summary {
-                                Text(summary).font(.subheadline).foregroundStyle(.secondary)
+                                Text(summary).font(.subheadline).ideckForeground(.secondary)
                             } else if let played = entry.lastPlayed {
-                                Text("Last played \(played.formatted(.relative(presentation: .named)))").font(.subheadline).foregroundStyle(.secondary)
+                                Text("Last played \(played.formatted(.relative(presentation: .named)))").font(.subheadline).ideckForeground(.secondary)
                             }
                             // A game Valve's client starts (Madeira Dock): can it start without a connection?
                             if DockOffline.enabled, let appID = entry.steamAppID, !entry.startsSteamGameDirectly {
@@ -3135,7 +3143,7 @@ struct LibraryDetail: View {
                                 HStack(spacing: 10) {
                                     // Enabling JIT can take seconds with nothing else on screen.
                                     if model.startingJIT == entry.id {
-                                        ProgressView().tint(.white)
+                                        ProgressView().ideckTint(.white)
                                         Text("Starting JIT").fontWeight(.semibold)
                                     } else {
                                         Image(systemName: "play.fill"); Text("Play").fontWeight(.semibold)
@@ -3147,16 +3155,16 @@ struct LibraryDetail: View {
                     }.padding(.vertical, 24)
                         .listRowBackground(
                             artwork(backdrop: true).blur(radius: 4)
-                                .overlay(Color(uiColor: .secondarySystemGroupedBackground).opacity(0.48))
+                                .overlay(Color.ideckUI(.secondarySystemGroupedBackground).opacity(0.48))
                                 .overlay(alignment: .bottom) {
-                                    LinearGradient(colors: [.clear, Color(uiColor: .secondarySystemGroupedBackground)], startPoint: .top, endPoint: .bottom).frame(height: 70)
+                                    LinearGradient(colors: [.clear, Color.ideckUI(.secondarySystemGroupedBackground)], startPoint: .top, endPoint: .bottom).frame(height: 70)
                                 }.clipped()
                         )
                 }
                 if entry.desktop != true { Section("Library details") {
                     TextField("Title", text: $entry.title)
-                    Button("Find on Steam", systemImage: "magnifyingglass") { findCover = true }
-                    Button("Choose cover image", systemImage: "photo") { importCover = true }
+                    IDeckSystemImageButton("Find on Steam", systemImage: "magnifyingglass") { findCover = true }
+                    IDeckSystemImageButton("Choose cover image", systemImage: "photo") { importCover = true }
                     if entry.coverFile != nil { Button((entry.steamAppID ?? entry.steamID) != nil ? "Use Steam artwork" : "Remove cover image") { entry.coverFile = nil } }
                 } }
                 // A Steam game's cloud saves, then how it starts, under its library
@@ -3203,7 +3211,7 @@ struct LibraryDetail: View {
                     Toggle("Frame generation (experimental)", isOn: Binding(get: { entry.frameGeneration ?? false }, set: { entry.frameGeneration = $0 ? true : nil }))
                     if entry.frameGeneration == true {
                         Text("Shows a MetalFX-generated frame between every two rendered frames: twice the frames on screen, at the cost of GPU time, some latency and artifacts at edges and on the HUD. FPS limits do not apply while it is on.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).ideckForeground(.secondary)
                     }
                 } header: { Text("Display") } footer: {
                     Text("MetalFX upscaling renders at the resolution above and scales the picture up with Apple's MetalFX spatial scaler before it reaches the screen (Direct3D 11 and 12 programs). Use it with a small resolution for frame rate.")
@@ -3221,7 +3229,7 @@ struct LibraryDetail: View {
                         }
                         TextField("Working folder (default: the program's folder)", text: Binding(get: { entry.workingDirectory ?? "" }, set: {
                             entry.workingDirectory = $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0
-                        })).autocorrectionDisabled().textInputAutocapitalization(.never).font(.body.monospaced())
+                        })).autocorrectionDisabled().ideckTextInputAutocapitalization().font(.system(.body, design: .monospaced))
                         Toggle("Start Windows services first", isOn: Binding(get: { entry.startServices == true }, set: {
                             entry.startServices = $0 ? true : nil
                         }))
@@ -3232,7 +3240,7 @@ struct LibraryDetail: View {
                             if !entry.runsInDesktop && (entry.isBatch || entry.startServices == true) {
                                 // Wine stops with its first process (the ml1163 open risk).
                                 Text("Started directly, Wine stops when its first program exits, so a batch file that starts the game and exits closes the game too. Start it in the Wine desktop instead.")
-                                    .foregroundStyle(.orange)
+                                    .ideckForeground(.orange)
                             }
                         }
                     }
@@ -3241,13 +3249,13 @@ struct LibraryDetail: View {
                 if entry.desktop != true && entry.steamAppID == nil {
                     Section {
                         TextField("Launch arguments", text: $entry.arguments, axis: .vertical)
-                            .font(.body.monospaced()).lineLimit(1...4)
-                            .autocorrectionDisabled().textInputAutocapitalization(.never)
+                            .font(.system(.body, design: .monospaced)).ideckLineLimit(1...4)
+                            .autocorrectionDisabled().ideckTextInputAutocapitalization()
                         LaunchFlagChips(arguments: $entry.arguments)
                         // What the next start runs (ml1163: in the Wine desktop, a batch file or
                         // the services batch, what starts the program).
                         Text(entry.commandPreview)
-                            .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                            .font(.system(.caption, design: .monospaced)).ideckForeground(.secondary).ideckTextSelection()
                     } header: { Text("Launch arguments") } footer: {
                         Text("Passed to the program on every start; the line above is the command that runs. The flags add or remove themselves; the renderer flags exclude each other, as do -windowed and -fullscreen.")
                     }
@@ -3285,7 +3293,7 @@ struct LibraryDetail: View {
                     .disabled(syncEngine != .fastsync)
                     if syncEngine != .fastsync {
                         Text("Fast synchronization and fast semaphore waits are Fastsync options. Choose Fastsync in Settings › Memory & sync to use them.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).ideckForeground(.secondary)
                     }
                 } header: { Text("Compatibility & performance") } footer: {
                     Text("Reduced-precision x87 can make older games faster at some cost in accuracy; it is off by default. Turn on AVX and AVX2 (off by default, 64-bit games) when a game built for AVX processors quits at start with an illegal instruction (c000001d); FEX then emulates AVX, which is slower. Report an NVIDIA GPU is for games that stop with \"no graphics card\" or \"failed to get GPU driver info\". Wine's C++ runtime replaces Microsoft's concrt140/msvcp140_* for a game that crashes right after loading them. With Fastsync, fast synchronization (on by default) handles events without a server round trip, and fast semaphore waits (off by default) does the same for semaphores. Settings apply to the next launch; a precision change may still require restarting Madeira.")
@@ -3307,17 +3315,17 @@ struct LibraryDetail: View {
                             }
                         }
                     }
-                    LabeledContent("Control opacity") {
+                    IDeckLabeledContent("Control opacity") {
                         Slider(value: Binding(get: { entry.controlOpacity ?? 0.7 }, set: { entry.controlOpacity = $0 }), in: 0.15...1)
                     }
-                    LabeledContent("Control size") {
+                    IDeckLabeledContent("Control size") {
                         Slider(value: Binding(get: { entry.controlSize ?? 1 }, set: { entry.controlSize = $0 }), in: 0.5...2)
                     }
-                    Text("Arrange buttons and choose XInput, mouse, or keyboard actions from the in-game menu.").font(.caption).foregroundStyle(.secondary)
+                    Text("Arrange buttons and choose XInput, mouse, or keyboard actions from the in-game menu.").font(.caption).ideckForeground(.secondary)
                     if GamepadInput.keyboardMouseAvailable {
-                        Text("XInput and Windows.Gaming.Input: exposes the connected controller to games using the newer Windows controller API. Applies to the next launch.").font(.caption).foregroundStyle(.secondary)
-                        Text("XInput and DirectInput: for games older than XInput, which read the pad through DirectInput. The same pad is offered through both APIs, so a game that reads both may list two controllers. Applies to the next launch.").font(.caption).foregroundStyle(.secondary)
-                        Text("Keyboard and mouse: for games without controller support. The controller presses keys and moves the mouse (left stick WASD, right stick mouse, triggers click, D-pad arrows, Start Esc, Select Tab) and the game sees no controller. Change what each button does under Controller binds, here or in the in-game menu.").font(.caption).foregroundStyle(.secondary)
+                        Text("XInput and Windows.Gaming.Input: exposes the connected controller to games using the newer Windows controller API. Applies to the next launch.").font(.caption).ideckForeground(.secondary)
+                        Text("XInput and DirectInput: for games older than XInput, which read the pad through DirectInput. The same pad is offered through both APIs, so a game that reads both may list two controllers. Applies to the next launch.").font(.caption).ideckForeground(.secondary)
+                        Text("Keyboard and mouse: for games without controller support. The controller presses keys and moves the mouse (left stick WASD, right stick mouse, triggers click, D-pad arrows, Start Esc, Select Tab) and the game sees no controller. Change what each button does under Controller binds, here or in the in-game menu.").font(.caption).ideckForeground(.secondary)
                     }
                 }
                 // madeira-bcd: this game's config is its own GameProfiles.swift file
@@ -3332,7 +3340,7 @@ struct LibraryDetail: View {
                         }))
                         .onDisappear { reloadBCD() }
                     } label: {
-                        LabeledContent("This game's config", value: Self.configSummary(bcd.configText))
+                        IDeckLabeledContent("This game's config", value: Self.configSummary(bcd.configText))
                     }
                 } header: { Text("Advanced") } footer: {
                     Text("Lines in madeira.cfg's format for this game only. A key set here wins over madeira.cfg wherever the runtime reads it, env.NAME lines are exported after madeira.cfg's, and dxmt options are added to madeira.cfg's. Applies from the next start.")
@@ -3353,9 +3361,9 @@ struct LibraryDetail: View {
                 }
                 if entry.steamAppID != nil {
                     Section {
-                        Text(entry.launchWindowsPath).font(.caption.monospaced()).textSelection(.enabled)
+                        Text(entry.launchWindowsPath).font(.system(.caption, design: .monospaced)).ideckTextSelection()
                         if entry.startsSteamGameDirectly, !entry.launchArguments.isEmpty {
-                            Text(entry.launchArguments).font(.caption.monospaced()).textSelection(.enabled)
+                            Text(entry.launchArguments).font(.system(.caption, design: .monospaced)).ideckTextSelection()
                         }
                     } header: { Text("Executable") } footer: {
                         Text(entry.startsSteamGameDirectly
@@ -3363,24 +3371,22 @@ struct LibraryDetail: View {
                              : "Valve's client starts the game's default Steam launch option from this folder.")
                     }
                 } else if entry.desktop != true {
-                    Section("Executable") { Text(entry.windowsPath).font(.caption.monospaced()).textSelection(.enabled) }
-                    Section { Button("Remove from library", role: .destructive) { remove = true } }
+                    Section("Executable") { Text(entry.windowsPath).font(.system(.caption, design: .monospaced)).ideckTextSelection() }
+                    Section { IDeckDestructiveButton("Remove from library") { remove = true } }
                 }
                 // madeira-bcd: always last, for every entry, the Desktop too (GameRecommendationsApply.swift).
                 Section {
-                    Button("Reset to Recommended", systemImage: "arrow.counterclockwise") { confirmReset = true }
-                        .confirmationDialog(GameRecommendations.question(recommended, desktop: entry.desktop == true),
-                                            isPresented: $confirmReset, titleVisibility: .visible) {
-                            Button("Reset", role: .destructive) { resetToRecommended() }
-                        }
+                    IDeckSystemImageButton("Reset to Recommended", systemImage: "arrow.counterclockwise") { confirmReset = true }
+                        .ideckConfirmationDialog(GameRecommendations.question(recommended, desktop: entry.desktop == true),
+                                                 isPresented: $confirmReset,
+                                                 actions: [.init("Reset", role: .destructive) { resetToRecommended() }])
                 } footer: {
                     Text(GameRecommendations.note(recommended, desktop: entry.desktop == true))
                 }
-                if let error { Section { Text(error).foregroundStyle(.red) } }
+                if let error { Section { Text(error).ideckForeground(.red) } }
             }
             .navigationTitle("Game details").navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.regularMaterial, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
+            .ideckNavigationBarBackground(.regular, visible: true)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.save(entry); dismiss() } } }
             .sheet(isPresented: $findCover) { SteamSearchView(query: entry.title) { match in entry.steamID = match.id; entry.title = match.name; entry.coverFile = nil } }
             .fileImporter(isPresented: $importCover, allowedContentTypes: [.image]) { result in
@@ -3397,10 +3403,10 @@ struct LibraryDetail: View {
                     let name = entry.id.uuidString + ".jpg"; try jpeg.write(to: dir.appendingPathComponent(name), options: .atomic); entry.coverFile = name
                 } catch { self.error = error.localizedDescription }
             }
-            .confirmationDialog("Remove this library entry? Your executable and saves stay in drive_c.", isPresented: $remove, titleVisibility: .visible) {
-                Button("Remove", role: .destructive) { leaving = true; model.remove(entry.id); dismiss() }
-            }
-            .task {
+            .ideckConfirmationDialog("Remove this library entry? Your executable and saves stay in drive_c.",
+                                     isPresented: $remove,
+                                     actions: [.init("Remove", role: .destructive) { leaving = true; model.remove(entry.id); dismiss() }])
+            .ideckTask {
                 if entry.graphicsAPI == nil, entry.desktop != true, let url = try? LibraryModel.executable(entry.relativePath) { entry.graphicsAPI = LibraryModel.graphicsImports(url) }
             }
             .onAppear {
@@ -3442,8 +3448,8 @@ struct LibraryGameConfigEditor: View {
         Form {
             Section {
                 TextEditor(text: $text)
-                    .font(.caption.monospaced()).frame(minHeight: 260)
-                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .font(.system(.caption, design: .monospaced)).frame(minHeight: 260)
+                    .autocorrectionDisabled().ideckTextInputAutocapitalization()
             } footer: {
                 Text("One key = value per line, as in madeira.cfg; lines starting with # are comments. Examples: fence-chain = 6, dxmt = d3d11.mipClampBC=1, env.FEX_MULTIBLOCK = 1.")
             }
@@ -3463,23 +3469,23 @@ struct SteamSearchView: View {
     @State private var loading = false
     @State private var submitted = ""
     var body: some View {
-        NavigationStack {
+        IDeckNavigationStack {
             List {
                 if loading { ProgressView("Searching Steam…") }
-                if let error { Text(error).foregroundStyle(.secondary) }
+                if let error { Text(error).ideckForeground(.secondary) }
                 ForEach(results) { match in
                     Button { select(match); dismiss() } label: {
                         HStack {
-                            AsyncImage(url: URL(string: match.tiny_image ?? "")) { $0.resizable().scaledToFit() } placeholder: { Image(systemName: "gamecontroller") }.frame(width: 70, height: 40)
-                            Text(match.name).foregroundStyle(.primary)
+                            IDeckAsyncImageWithPlaceholder(url: URL(string: match.tiny_image ?? "")) { $0.resizable().scaledToFit() } placeholder: { Image(systemName: "gamecontroller") }.frame(width: 70, height: 40)
+                            Text(match.name).ideckForeground(.primary)
                         }
                     }
                 }
             }.navigationTitle("Find on Steam")
-            .searchable(text: $query, prompt: "Title").onSubmit(of: .search) { submitted = query }
+            .ideckSearchable(text: $query, prompt: "Title") { submitted = query }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .onAppear { submitted = query }
-            .task(id: submitted) {
+            .ideckTask(id: submitted) {
                 guard !submitted.trimmingCharacters(in: .whitespaces).isEmpty else { return }
                 loading = true; error = nil
                 do { let found = try await SteamCatalog.search(submitted); try Task.checkCancellation(); results = found; if found.isEmpty { error = "No matches. Try a different title." } }
@@ -3519,21 +3525,21 @@ struct ControllerBindsPage: View {
         }
         if effective("RS").stickKeys == nil {
             Section("Right stick as mouse") {
-                LabeledContent("Vertical speed") {
+                IDeckLabeledContent("Vertical speed") {
                     HStack {
                         Slider(value: Binding(get: { mouseVertical ?? 1 }, set: { mouseVertical = abs($0 - 1) < 0.01 ? nil : $0 }), in: 0.25...1.5, step: 0.05)
-                        Text("\(Int(((mouseVertical ?? 1) * 100).rounded()))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 44, alignment: .trailing)
+                        Text("\(Int(((mouseVertical ?? 1) * 100).rounded()))%").font(.caption.monospacedDigit()).ideckForeground(.secondary).frame(width: 44, alignment: .trailing)
                     }
                 }
                 Text("Relative to horizontal. Games scale the camera's pitch and yaw differently from a mouse; lower this if the view climbs faster than it turns.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).ideckForeground(.secondary)
             }
         }
         Section {
-            Button("Reset all to defaults", role: .destructive) { reset() }
+            IDeckDestructiveButton("Reset all to defaults") { reset() }
                 .disabled(!changed)
             Text("Defaults: left stick WASD, right stick mouse, RT and LT click, D-pad arrows, A Space, B Ctrl, X E, Y R, LB Q, RB F, L3 Shift, R3 C, Start Esc, Select Tab. A touch control's own controller binding (control editor) applies when a row is at its default.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).ideckForeground(.secondary)
         }
     }
 
@@ -3550,7 +3556,7 @@ struct ControllerBindsPage: View {
     private func row(_ name: String) -> some View {
         let effective = effective(name)
         let changed = binds?[name] != nil
-        return LabeledContent(PadBindings.displayName(name)) {
+        return IDeckLabeledContent(PadBindings.displayName(name)) {
             Menu {
                 if name == "LS" || name == "RS" {
                     pick(name, name == "RS" ? "Mouse" : "Nothing", .none)
@@ -3592,8 +3598,8 @@ struct ControllerBindsPage: View {
             } label: {
                 HStack(spacing: 6) {
                     Text(Self.describe(effective, input: name))
-                        .foregroundStyle(changed ? .primary : .secondary)
-                    Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(.secondary)
+                        .ideckForeground(changed ? .primary : .secondary)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2).ideckForeground(.secondary)
                 }
             }
         }
@@ -3674,13 +3680,14 @@ struct DockOfflineMark: View {
                 Text(Self.line(mark))
             }
             .font(.caption.weight(.medium))
-            .foregroundStyle(ready ? Color.green : Color.secondary)
+            .ideckForeground(ready ? Color.green : Color.secondary)
         }
         .buttonStyle(.plain)
-        .task { preparedOnline = MadeiraDock.games(drive: MadeiraDock.drive).first { $0.id == appID }?.customExecutables ?? false }
-        .alert(ready ? "Can be played offline" : "Not ready for offline play yet", isPresented: $explain) {
-            Button("OK", role: .cancel) {}
-        } message: { Text(Self.explanation(mark)) }
+        .ideckTask { preparedOnline = MadeiraDock.games(drive: MadeiraDock.drive).first { $0.id == appID }?.customExecutables ?? false }
+        .ideckAlert(ready ? "Can be played offline" : "Not ready for offline play yet",
+                    isPresented: $explain,
+                    message: Self.explanation(mark),
+                    actions: [.init("OK", role: .cancel)])
     }
     static func line(_ mark: DockOffline.Mark) -> String {
         switch mark {
@@ -3705,7 +3712,7 @@ struct DockOfflineMark: View {
 struct ControllerModeChoice: View {
     @Binding var mode: String?
     var body: some View {
-        LabeledContent("Controller") {
+        IDeckLabeledContent("Controller") {
             Picker("Controller", selection: Binding(get: { mode ?? "" }, set: { mode = $0.isEmpty ? nil : $0 })) {
                 Text("Game's own support").tag("")
                 Text("XInput and Windows.Gaming.Input").tag("wgi")
@@ -3760,8 +3767,8 @@ struct LaunchFlagChips: View {
                 ForEach(Self.flags, id: \.self) { flag in
                     let on = Self.contains(arguments, flag)
                     Button(flag) { arguments = Self.toggled(arguments, flag) }
-                        .buttonStyle(.bordered).tint(on ? Color.accentColor : Color.gray)
-                        .font(.caption.monospaced())
+                        .ideckBorderedButton().ideckTint(on ? Color.accentColor : Color.gray)
+                        .font(.system(.caption, design: .monospaced))
                         .accessibilityValue(on ? "On" : "Off")
                 }
             }
@@ -3814,7 +3821,7 @@ struct MadeiraCredit: View {
                     Link("@\(handle)", destination: url).font(.subheadline)
                 }
             }
-            Text(role).font(.subheadline).foregroundStyle(.secondary)
+            Text(role).font(.subheadline).ideckForeground(.secondary)
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
@@ -3959,10 +3966,10 @@ struct RuntimeMemorySyncSettings: View {
                 Text("Swap tier moves game data to a file on this device's storage when memory runs short, up to the chosen size, at some speed cost. Coverage decides which allocations it moves: large ones only (8 MB and up, the default), every allocation of 1 MB and up, or those plus allocations that overflow the game's address range. Broad backs every new reservation of 4 MB and up (madeira.cfg swap-min-mb moves the floor) as it is made, so the small commits games make inside it are covered too, and the swap tier size limits the storage it uses. Wider coverage saves more memory but can slow a game down.")
                 Text("Sync engine: Fastsync (the default) handles events and semaphores in-process; its per-game options are in each game's details. Madsync is the older in-process engine. Wine standard sync uses neither. Only one engine runs at a time.")
                 Text("Eco mode starts every game with its threads at a low priority, which saves power but makes games run slower. Off by default. It is meant for loading screens: Eco mode in the in-game menu turns it on and off while a game runs.")
-                if changed { Text("Restart Madeira (close it from the app switcher) for these changes to apply.").foregroundStyle(.orange) }
+                if changed { Text("Restart Madeira (close it from the app switcher) for these changes to apply.").ideckForeground(.orange) }
             }
         }
-        .onChange(of: refresh) { _, _ in
+        .ideckOnChange(of: refresh) { _ in
             poolMB = Self.intKey("pool"); vramMB = Self.intKey("vram-mb"); swapMB = Self.intKey("swap-mb")
             coverage = Self.currentCoverage(); engine = SyncEngine.current
             eco = MadeiraConfig.bool("eco", default: false)
@@ -3985,8 +3992,8 @@ struct LibraryPointerSettings: View {
         }.pickerStyle(.segmented)
         Text(input.touchMode ? "Tap the screen to position and click. Hold and move to drag. Two fingers: right click or scroll."
              : (input.relative ? "Drag to send relative mouse movement for mouse-look. Tap to click." : "Drag the pointer like a trackpad. Tap to click."))
-            .font(.caption).foregroundStyle(.secondary)
-        LabeledContent("Touch sensitivity") {
+            .font(.caption).ideckForeground(.secondary)
+        IDeckLabeledContent("Touch sensitivity") {
             Slider(value: input.relative ? $input.sensRel : $input.sensAbs, in: 0.1...8)
         }
     }
@@ -3995,9 +4002,9 @@ struct LibraryPointerSettings: View {
 struct LibraryPillGlass: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     func body(content: Content) -> some View {
-        if reduceTransparency { content.background(Color(uiColor: .secondarySystemBackground), in: Capsule()) }
+        if reduceTransparency { content.ideckBackground(Color.ideckUI(.secondarySystemBackground), in: Capsule()) }
         else if #available(iOS 26, *) { content.glassEffect(.regular.interactive(), in: Capsule()) }
-        else { content.background(.regularMaterial, in: Capsule()) }
+        else { content.ideckMaterialBackground(.regular, in: Capsule()) }
     }
 }
 
@@ -4045,7 +4052,7 @@ struct LibraryFloatingItem: View {
         .frame(maxWidth: isMenu ? 48 : max(48, min(390, viewport.width - insets.leading - insets.trailing - 16)))
         .fixedSize(horizontal: false, vertical: true)
         .background(GeometryReader { proxy in
-            Color.clear.onAppear { measured = proxy.size }.onChange(of: proxy.size) { _, size in measured = size }
+            Color.clear.onAppear { measured = proxy.size }.ideckOnChange(of: proxy.size) { size in measured = size }
         })
         .contentShape(Rectangle())
         .highPriorityGesture(DragGesture(minimumDistance: 6, coordinateSpace: .global).updating($drag) { value, state, transaction in
@@ -4057,9 +4064,9 @@ struct LibraryFloatingItem: View {
             }
         })
         .position(center)
-        .onAppear { record(rect) }.onChange(of: rect) { _, value in record(value) }
+        .onAppear { record(rect) }.ideckOnChange(of: rect) { value in record(value) }
         .onDisappear { record(.zero) }
-        .task(id: touched) {
+        .ideckTask(id: touched) {
             guard isMenu else { return }
             faded = false
             do { try await Task.sleep(for: .seconds(3)); withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.5)) { faded = true } } catch { }
@@ -4109,13 +4116,13 @@ struct LibraryHUD: View {
                 }
                 if !model.launching && model.performance { LibraryFloatingItem(isMenu: false, viewport: geo.size, insets: geo.safeAreaInsets) }
                 if model.liveLogs && !model.launching { LibraryLiveLogs().frame(maxWidth: 550, maxHeight: 140).padding(.top, Self.topInset(geo) + 60).padding(.horizontal, 12).allowsHitTesting(false) }
-                if !model.sessionMessage.isEmpty { Text(model.sessionMessage).font(.caption).padding(10).background(.regularMaterial, in: Capsule()).frame(maxWidth: .infinity).padding(.top, Self.topInset(geo) + 12).allowsHitTesting(false) }
+                if !model.sessionMessage.isEmpty { Text(model.sessionMessage).font(.caption).padding(10).ideckMaterialBackground(.regular, in: Capsule()).frame(maxWidth: .infinity).padding(.top, Self.topInset(geo) + 12).allowsHitTesting(false) }
                 if !model.launching { LibraryFloatingItem(isMenu: true, viewport: geo.size, insets: geo.safeAreaInsets) }
                 if model.menu {
                     Color.black.opacity(0.5).ignoresSafeArea().onTapGesture { model.menu = false }.transition(.opacity)
                     (bindsPage ? AnyView(bindsMenu) : AnyView(menu))
                         .frame(width: min(460, geo.size.width - 32), height: min(650, geo.size.height - geo.safeAreaInsets.top - geo.safeAreaInsets.bottom - 24))
-                        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 28))
+                        .ideckBackground(Color.ideckUI(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 28))
                         .clipShape(RoundedRectangle(cornerRadius: 28))
                         .overlay(RoundedRectangle(cornerRadius: 28).stroke(.white.opacity(0.15)))
                         .shadow(color: .black.opacity(0.6), radius: 30, y: 12)
@@ -4130,7 +4137,7 @@ struct LibraryHUD: View {
             .preferredColorScheme(.dark)
         }.ignoresSafeArea()
         .onAppear { model.saveCurrentProfile() }
-        .onChange(of: model.menu) { _, open in
+        .ideckOnChange(of: model.menu) { open in
             LibraryController.shared.configure(enabled: model.enabled, ownsInput: open)
             if !open { bindsPage = false }
             if !open { model.saveCurrentProfile() }
@@ -4155,29 +4162,29 @@ struct LibraryHUD: View {
                 launchCover(entry).frame(width: compact ? 90 : 120, height: compact ? 135 : 180)
                     .clipShape(RoundedRectangle(cornerRadius: 14)).shadow(radius: 20)
                 Text(entry.title).font(.title2.bold()).multilineTextAlignment(.center)
-                if dockStart.failure == nil { ProgressView().tint(.white) }
+                if dockStart.failure == nil { ProgressView().ideckTint(.white) }
                 if let failure = dockStart.failure {
                     Text("Madeira Dock stopped").font(.headline)
                     Text(failure).font(.caption).multilineTextAlignment(.center).frame(maxWidth: 360)
                 } else if dockStart.active {
                     // What the Dock start is waiting for, from the host's report, and what it
                     // does with the game's one-time installs.
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                    IDeckTimeline(periodicEvery: 1) { date in
                         VStack(spacing: 8) {
-                            Text(dockStatus).foregroundStyle(.white.opacity(0.8)).multilineTextAlignment(.center)
+                            Text(dockStatus).ideckForeground(.white.opacity(0.8)).multilineTextAlignment(.center)
                             if let note = DockInstallers.note {
-                                Text(note).font(.caption).foregroundStyle(.white.opacity(0.6)).multilineTextAlignment(.center).frame(maxWidth: 360)
+                                Text(note).font(.caption).ideckForeground(.white.opacity(0.6)).multilineTextAlignment(.center).frame(maxWidth: 360)
                             }
-                            Text("\(Int(context.date.timeIntervalSince(model.launchStartedAt)))s")
-                                .font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.4))
+                            Text("\(Int(date.timeIntervalSince(model.launchStartedAt)))s")
+                                .font(.caption.monospacedDigit()).ideckForeground(.white.opacity(0.4))
                         }
                     }
                 } else {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                    IDeckTimeline(periodicEvery: 1) { date in
                         VStack(spacing: 8) {
-                            Text(model.launchSlow ? "Still starting…" : "Starting your game…").foregroundStyle(.white.opacity(0.7))
-                            Text("\(Int(context.date.timeIntervalSince(model.launchStartedAt)))s")
-                                .font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.4))
+                            Text(model.launchSlow ? "Still starting…" : "Starting your game…").ideckForeground(.white.opacity(0.7))
+                            Text("\(Int(date.timeIntervalSince(model.launchStartedAt)))s")
+                                .font(.caption.monospacedDigit()).ideckForeground(.white.opacity(0.4))
                         }
                     }
                 }
@@ -4212,7 +4219,7 @@ struct LibraryHUD: View {
         }
         }
         .frame(width: geo.size.width, height: available)
-        .padding(.top, geo.safeAreaInsets.top).foregroundStyle(.white).transition(.opacity)
+        .padding(.top, geo.safeAreaInsets.top).ideckForeground(.white).transition(.opacity)
     }
     /// A round glyph button for the starting screen's control row.
     private func launchGlyph(_ label: String, _ symbol: String, on: Bool = false,
@@ -4223,7 +4230,7 @@ struct LibraryHUD: View {
                 .background(Circle().fill(Color.white.opacity(on ? 0.32 : 0.16)))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain).foregroundStyle(.white)
+        .buttonStyle(.plain).ideckForeground(.white)
         .accessibilityLabel(label)
     }
 
@@ -4254,13 +4261,13 @@ struct LibraryHUD: View {
     private var bindsMenu: some View {
         VStack(spacing: 0) {
             HStack {
-                Button("Session", systemImage: "chevron.left") { bindsPage = false }.buttonStyle(.borderless)
+                IDeckSystemImageButton("Session", systemImage: "chevron.left") { bindsPage = false }.buttonStyle(.borderless)
                 Spacer()
                 Text("Controller binds").font(.headline)
                 Spacer()
                 Button("Reset") { model.controllerBinds = [:]; model.padMouseVertical = 1; model.saveCurrentProfile() }
                     .buttonStyle(.borderless).disabled(model.controllerBinds.isEmpty && model.padMouseVertical == 1)
-                Button("Done") { model.menu = false }.buttonStyle(.bordered)
+                Button("Done") { model.menu = false }.ideckBorderedButton()
             }.padding(.horizontal, 22).padding(.top, 22).padding(.bottom, 8)
             Form {
                 ControllerBindsPage(binds: Binding(get: { model.controllerBinds.isEmpty ? nil : model.controllerBinds },
@@ -4268,14 +4275,14 @@ struct LibraryHUD: View {
                                     mouseVertical: Binding(get: { model.padMouseVertical == 1 ? nil : model.padMouseVertical },
                                                            set: { model.padMouseVertical = $0 ?? 1; model.saveCurrentProfile() }),
                                     controls: controls.controls)
-            }.scrollContentBackground(.hidden)
+            }.ideckScrollContentBackgroundHidden()
         }
     }
 
     private var menu: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                HStack { Label("Session", systemImage: "gamecontroller.fill").font(.title2.bold()); Spacer(); Button("Done") { model.menu = false }.buttonStyle(.bordered) }
+                HStack { Label("Session", systemImage: "gamecontroller.fill").font(.title2.bold()); Spacer(); Button("Done") { model.menu = false }.ideckBorderedButton() }
                 // The controls come first, the easiest to reach; the overlay settings last.
                 Toggle("Touch controls", isOn: $controls.visible)
                 // The named layouts (Xbox controller, custom ones) live here in a session: this
@@ -4286,28 +4293,28 @@ struct LibraryHUD: View {
                         if openedEditor { model.menu = false }
                     }
                 }
-                LabeledContent("Opacity") { Slider(value: $model.opacity, in: 0.15...1) }
-                LabeledContent("Size") { Slider(value: $controls.sizeScale, in: 0.5...2) }
-                Button("Edit controls", systemImage: "slider.horizontal.3") { controls.visible = true; controls.editing = true; model.menu = false }
+                IDeckLabeledContent("Opacity") { Slider(value: $model.opacity, in: 0.15...1) }
+                IDeckLabeledContent("Size") { Slider(value: $controls.sizeScale, in: 0.5...2) }
+                IDeckSystemImageButton("Edit controls", systemImage: "slider.horizontal.3") { controls.visible = true; controls.editing = true; model.menu = false }
                 if GamepadInput.keyboardMouseAvailable {
                     ControllerModeChoice(mode: Binding(get: { model.controllerMode }, set: { model.controllerMode = $0; model.saveCurrentProfile() }))
                     if model.controllerMode == "keys" {
-                        Button("Controller binds", systemImage: "gamecontroller") { bindsPage = true }
+                        IDeckSystemImageButton("Controller binds", systemImage: "gamecontroller") { bindsPage = true }
                     } else if model.controllerMode == "wgi" {
-                        Text("Windows.Gaming.Input applies to the next launch.").font(.caption).foregroundStyle(.secondary)
+                        Text("Windows.Gaming.Input applies to the next launch.").font(.caption).ideckForeground(.secondary)
                     } else if model.controllerMode == "dinput" {
                         // ml1240: the DirectInput device exists only from the launch on.
                         Text("XInput and DirectInput applies to the next launch.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).ideckForeground(.secondary)
                     }
                 }
-                Button("Keyboard", systemImage: "keyboard") { model.menu = false; LibraryKeyboard.show() }
+                IDeckSystemImageButton("Keyboard", systemImage: "keyboard") { model.menu = false; LibraryKeyboard.show() }
                 Divider()
                 FPSChoice(mode: Binding(get: { model.fpsMode }, set: { model.setFPS($0) }))
                 // Saved to the game with the rest of the session's profile.
                 // MADEIRA_SESSION_TOOLS=0 hides it.
                 if sessionTools {
-                    LabeledContent("Aspect & scaling") {
+                    IDeckLabeledContent("Aspect & scaling") {
                         Picker("Aspect & scaling", selection: $model.displayMode) {
                             ForEach(DisplayMode.allCases, id: \.self) { mode in Label(mode.label, systemImage: mode.symbol).tag(mode) }
                         }.pickerStyle(.menu).labelsHidden()
@@ -4318,7 +4325,7 @@ struct LibraryHUD: View {
                 Text("CPU").font(.headline)
                 Toggle("Eco mode", isOn: Binding(get: { eco }, set: { on in eco = on; madeira_set_eco(on ? 1 : 0) }))
                 Text("Runs the game's threads at a low priority, on the efficiency cores: cooler and slower. Use it while a game loads and turn it off to play.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).ideckForeground(.secondary)
                 Divider()
                 Text("Mouse & pointer").font(.headline)
                 LibraryPointerSettings()
@@ -4337,7 +4344,7 @@ struct LibraryHUD: View {
                 if sessionTools && sessionDiagnostics {
                     Divider()
                     Text("Diagnostics").font(.headline)
-                    Button("Capture the next frame", systemImage: "camera.viewfinder") {
+                    IDeckSystemImageButton("Capture the next frame", systemImage: "camera.viewfinder") {
                         model.menu = false
                         // After the menu has gone, so the frame shows what the player saw.
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
@@ -4345,7 +4352,7 @@ struct LibraryHUD: View {
                             LogStore.shared.log("[capture] frame capture requested from the in-game menu")
                         }
                     }
-                    LabeledContent("GPU sync") {
+                    IDeckLabeledContent("GPU sync") {
                         Picker("GPU sync", selection: Binding(get: { fenceMode }, set: { mode in
                             fenceMode = mode; FPSOverlayFenceMode.current = mode
                             madeira_set_fence_mode(Int32(mode == 0 ? 7 : mode))
@@ -4354,7 +4361,7 @@ struct LibraryHUD: View {
                         }.pickerStyle(.segmented).frame(maxWidth: 220)
                     }
                     Text("Both apply to Direct3D 12 games only. Capture writes the render passes of the next frame to Documents/capture and its draw list to the log. GPU sync: F1 makes every pass wait for the one before (the default), F6 waits only where the game's barriers ask, F5 makes render passes wait at the fragment stage, F0 has no sync at all (expect flicker; for tests).")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).ideckForeground(.secondary)
                 }
                 if let appID = model.activeEntry?.steamAppID, SteamOwnedLibrary.cloudQuitEnabled {
                     Divider()
@@ -4362,14 +4369,13 @@ struct LibraryHUD: View {
                 }
                 Divider()
                 // Red label and symbol; the menu's .primary style would otherwise win.
-                Button(role: .destructive) { model.requestQuit() } label: {
-                    Label("Quit game", systemImage: "stop.circle").foregroundStyle(.red)
-                }.tint(.red)
-                Text("Closes the running session. Unsaved progress will be lost.").font(.caption).foregroundStyle(.secondary)
+                Button { model.requestQuit() } label: {
+                    Label("Quit game", systemImage: "stop.circle").ideckForeground(.red)
+                }.ideckTint(.red)
+                Text("Closes the running session. Unsaved progress will be lost.").font(.caption).ideckForeground(.secondary)
             }.frame(maxWidth: .infinity, alignment: .leading).padding(22)
-                .foregroundStyle(.primary)
+                .ideckForeground(.primary)
         }
-        .scrollIndicators(.visible)
     }
 }
 
@@ -4387,8 +4393,8 @@ struct LibraryLiveLogs: View {
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: max(0, geo.size.height - 16), alignment: .topLeading)
-            }.defaultScrollAnchor(.bottom).padding(8)
-        }.background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 10)).foregroundStyle(.white)
+            }.ideckScrollToBottom().padding(8)
+        }.background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.65))).ideckForeground(.white)
             .accessibilityLabel("Live diagnostic log")
     }
 }
@@ -4413,13 +4419,13 @@ struct LibraryMetrics: View {
     var body: some View {
         Text(parts.joined(separator: "  ·  "))
             .font(.caption.monospacedDigit().weight(.medium)).padding(.horizontal, 12).padding(.vertical, 8)
-            .background(.black.opacity(0.8), in: Capsule()).foregroundStyle(.white)
+            .ideckBackground(.black.opacity(0.8), in: Capsule()).ideckForeground(.white)
             .onAppear {
                 lastCount = madeira_get_present_count(); lastTime = Date(); UIDevice.current.isBatteryMonitoringEnabled = true
                 applyGPUMeter()
             }
             .onDisappear { UIDevice.current.isBatteryMonitoringEnabled = false; madeira_gpu_meter_enable(0) }
-            .onChange(of: model.overlayFields) { _, _ in applyGPUMeter() }
+            .ideckOnChange(of: model.overlayFields) { _ in applyGPUMeter() }
             .onReceive(ticks) { now in
                 let count = madeira_get_present_count(); let dt = now.timeIntervalSince(lastTime)
                 let frames = count >= lastCount ? count - lastCount : 0

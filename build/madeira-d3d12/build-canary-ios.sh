@@ -11,11 +11,12 @@ REPO_ROOT="$(cd "$DIR/../.." && pwd)"
 source "$DIR/deps.sh"
 
 OUT="${OUT:-$REPO_ROOT/build/madeira-d3d12/out-ios}"
+MIN="${MADEIRA_IOS_MIN:-15.0}"
 mkdir -p "$OUT"
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 
 xcrun --sdk iphoneos clang++ -O1 -g -fobjc-arc -Wall \
-      -target arm64-apple-ios15.0 -isysroot "$SDK" \
+      -target "arm64-apple-ios$MIN" -isysroot "$SDK" \
       -DIR_PRIVATE_IMPLEMENTATION -DCANARY_STANDALONE \
       -I"$MSC_INCLUDE" \
       -framework Foundation -framework Metal \

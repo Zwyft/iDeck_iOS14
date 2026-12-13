@@ -518,13 +518,19 @@ struct IDeckPreflight {
 // Product steps represent user actions. Runtime preparation is part of Steam
 // installation; signing and address ownership remain mandatory automatic checks.
 enum IDeckSetupStep: String, CaseIterable, Identifiable {
-    case steam, connection, pairing, jit
+    case steam, connection,
+#if !IDECK_IOS14
+    pairing,
+#endif
+    jit
     var id: String { rawValue }
     var title: String {
         switch self {
         case .steam: return "Install Steam"
         case .connection: return "Connect LocalDevVPN"
+#if !IDECK_IOS14
         case .pairing: return "Pair this device"
+#endif
         case .jit: return "Enable JIT"
         }
     }
@@ -537,7 +543,9 @@ struct IDeckSetupFlow {
         switch step {
         case .steam: return !restartRequired && passed(.runtime) && passed(.steam)
         case .connection: return passed(.connection)
+#if !IDECK_IOS14
         case .pairing: return passed(.pairing)
+#endif
         case .jit: return passed(.jit)
         }
     }
@@ -665,14 +673,24 @@ import UIKit
     }
     private func preflight(connection: Bool) -> IDeckPreflight {
         let signing = SigningStatus.current
+#if IDECK_IOS14
+        // No built-in helper on iPadOS 14: its pairing step is not in this build.
+        let builtInAvailable = false
+        let helperAvailable = false
+        let pairingSaved = false
+#else
         let helper = Bundle.main.builtInPlugInsURL?.appendingPathComponent(MadeiraBuiltInJIT.helperFile)
+        let builtInAvailable = JITCoordinator.shared.resolvedMethod == .builtIn
+        let helperAvailable = MadeiraBuiltInJIT.isAvailable && helper.map { FileManager.default.fileExists(atPath: $0.path) } == true
+        let pairingSaved = JITPairingFileStore.isImported
+#endif
         return IDeckPreflight(
             runtime: bundledRuntimeAvailable && IDeckRules.runtimeReady(prefix: prefix),
             steam: SteamUIExperiment.clientDirectory(prefix: prefix, x86Client: !SteamUIExperiment.steam64) != nil,
             signing: signing.known ? signing.debuggable : nil,
-            builtIn: JITCoordinator.shared.resolvedMethod == .builtIn,
-            helper: MadeiraBuiltInJIT.isAvailable && helper.map { FileManager.default.fileExists(atPath: $0.path) } == true,
-            paired: JITPairingFileStore.isImported,
+            builtIn: builtInAvailable,
+            helper: helperAvailable,
+            paired: pairingSaved,
             externalJIT: StikJITHelper.isAvailable,
             connection: connection, jitReady: StikJITHelper.ready,
             freshSession: !repairRequiresRestart && !running && wine_process_is_running() == 0 && wineserver_is_running() == 0 && !StikJITHelper.poolTaken,
@@ -961,13 +979,19 @@ struct IDeckLauncher: View {
     let diagnostics: () -> Void
     @ObservedObject private var state = IDeckState.shared
     @ObservedObject private var jit = JITCoordinator.shared
+#if !IDECK_IOS14
     @ObservedObject private var pairing = OnDevicePairing.shared
+#endif
     @Environment(\.scenePhase) private var scenePhase
     @State private var selection = 0
     @State private var showAdvanced = false
 
     private var flow: IDeckSetupFlow { .init(checks: state.prerequisites, restartRequired: state.repairRequiresRestart) }
+#if IDECK_IOS14
+    private var busy: Bool { state.checkingPrerequisites || state.preparing || jit.busy }
+#else
     private var busy: Bool { state.checkingPrerequisites || state.preparing || jit.busy || pairing.active }
+#endif
     private var launchEnabled: Bool { state.prerequisitesPassed && flow.launchReady && !busy }
     private func detail(_ id: IDeckPrerequisite) -> String { state.prerequisites.first { $0.id == id }?.detail ?? "Checking…" }
     private func canAct(_ step: IDeckSetupStep) -> Bool {
@@ -981,9 +1005,11 @@ struct IDeckLauncher: View {
         switch step {
         case .steam: state.installSteam64()
         case .connection: LocalDevVPN.open()
+#if !IDECK_IOS14
         case .pairing:
             if OnDevicePairing.isSupported { pairing.start() }
             else { setupJIT() }
+#endif
         case .jit: enableJIT()
         }
     }
@@ -991,7 +1017,9 @@ struct IDeckLauncher: View {
         switch step {
         case .steam: return SteamUIExperiment.steam64 ? "Install / Repair Steam64" : "Install Steam64"
         case .connection: return LocalDevVPN.actionTitle
+#if !IDECK_IOS14
         case .pairing: return OnDevicePairing.isSupported ? "Pair in iDeck" : "Import pairing file"
+#endif
         case .jit: return "Enable JIT"
         }
     }
@@ -1003,10 +1031,12 @@ struct IDeckLauncher: View {
             return "Downloads Steam and its browser from Valve and prepares the local runtime automatically. Keep iDeck open. Existing accounts, games and saves are preserved."
         case .connection:
             return flow.complete(step) ? "The device connection is ready." : "Open LocalDevVPN, tap Connect, then return here. This connection is needed to enable JIT."
+#if !IDECK_IOS14
         case .pairing:
             if flow.complete(step) { return "Pairing is ready. You normally only do this once." }
             if OnDevicePairing.isSupported { return "Tap Pair in iDeck, then follow the instructions below. In iOS Settings, the pairing host is named Madeira." }
             return "On-device pairing needs iOS 27. Import this device’s pairing file through JIT setup."
+#endif
         case .jit:
             return flow.complete(step) ? "JIT is active for this app session." : "Enable JIT, then return to iDeck. Repeat this after fully closing the app."
         }
@@ -1014,9 +1044,15 @@ struct IDeckLauncher: View {
     private func accept() {
         switch selection {
         case 0: state.checkPrerequisites()
+#if IDECK_IOS14
+        case 1...3: act(IDeckSetupStep.allCases[selection - 1])
+        case 4: if launchEnabled { start() }
+        case 5: showAdvanced.toggle()
+#else
         case 1...4: act(IDeckSetupStep.allCases[selection - 1])
         case 5: if launchEnabled { start() }
         case 6: showAdvanced.toggle()
+#endif
         default: break
         }
     }
@@ -1026,10 +1062,10 @@ struct IDeckLauncher: View {
         return HStack(alignment: .top, spacing: 14) {
             VStack(spacing: 6) {
                 Group {
-                    if done { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+                    if done { Image(systemName: "checkmark.circle.fill").ideckForeground(.green) }
                     else if (step == .steam && state.preparing) || (step == .jit && jit.busy) { ProgressView() }
                     else { Text("\(number)").font(.headline).frame(width: 30, height: 30)
-                            .background(current ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.1), in: Circle()) }
+                            .ideckBackground(current ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.1), in: Circle()) }
                 }.font(.title2).frame(width: 32, height: 32).accessibilityHidden(true)
                 if number < IDeckSetupStep.allCases.count {
                     Rectangle().fill(done ? Color.green.opacity(0.4) : Color.secondary.opacity(0.2))
@@ -1040,28 +1076,34 @@ struct IDeckLauncher: View {
                 HStack {
                     Text(step.title).font(.headline)
                     Spacer()
-                    if done { Text("Done").font(.caption).foregroundStyle(.green) }
-                    else if current { Text("Next").font(.caption).foregroundStyle(.tint) }
+                    if done { Text("Done").font(.caption).ideckForeground(.green) }
+                    else if current { Text("Next").font(.caption).ideckForegroundTint() }
                 }
-                Text(description(step)).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(description(step)).font(.subheadline).ideckForeground(.secondary).fixedSize(horizontal: false, vertical: true)
                 if step == .steam && state.preparing, let progress = state.steam64Progress {
                     if let fraction = progress.fraction { ProgressView(value: fraction) }
                     Text(state.steam64Committing ? "Verifying Steam64 and saving selection…" : progress.phase.rawValue).font(.caption)
                     if !state.steam64Committing { Button("Cancel installation") { state.cancelSteam64Setup() }.font(.caption) }
                 }
+#if !IDECK_IOS14
                 if step == .pairing && (pairing.active || !done) { OnDevicePairingPanel() }
+#endif
+#if IDECK_IOS14
+                if current && !done && !state.repairRequiresRestart {
+#else
                 if current && !done && !state.repairRequiresRestart && !(step == .pairing && pairing.active) {
+#endif
                     Button(actionTitle(step)) { act(step) }
-                        .buttonStyle(.borderedProminent).disabled(!canAct(step))
+                        .ideckProminentButton().disabled(!canAct(step))
                 }
                 if current && step == .jit {
-                    if let message = jit.status { Text(message).font(.caption).foregroundStyle(.secondary) }
-                    if let error = jit.error { Text(error).font(.caption).foregroundStyle(.orange) }
+                    if let message = jit.status { Text(message).font(.caption).ideckForeground(.secondary) }
+                    if let error = jit.error { Text(error).font(.caption).ideckForeground(.orange) }
                 }
             }.padding(.bottom, done ? 12 : 24)
         }
         .padding(12)
-        .background(selection == number ? Color.accentColor.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
+        .ideckBackground(selection == number ? Color.accentColor.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
         .id(number)
         .accessibilityElement(children: .contain)
     }
@@ -1070,20 +1112,20 @@ struct IDeckLauncher: View {
             HStack {
                 if state.checkingPrerequisites { ProgressView() }
                 Image(systemName: flow.automaticallyReady ? "checkmark.shield.fill" : "shield.lefthalf.filled")
-                    .foregroundStyle(flow.automaticallyReady ? Color.green : Color.secondary)
+                    .ideckForeground(flow.automaticallyReady ? Color.green : Color.secondary)
                 Text(state.checkingPrerequisites ? "Checking this device…" : "Automatic device checks").font(.subheadline.weight(.semibold))
                 Spacer()
                 Button("Check again") { state.checkPrerequisites() }.font(.caption).disabled(busy)
             }
             ForEach(state.prerequisites.filter { [.signing, .addressSpace].contains($0.id) && $0.status == .needsAction }) { row in
-                Text(row.detail).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                Text(row.detail).font(.caption).ideckForeground(.orange).fixedSize(horizontal: false, vertical: true)
             }
-        }.padding(14).background(.background, in: RoundedRectangle(cornerRadius: 14)).id(0)
+        }.padding(14).ideckBackground(Color.ideckUI(.systemBackground), in: RoundedRectangle(cornerRadius: 14)).id(0)
     }
     private var advancedOptions: some View {
         DisclosureGroup("Advanced options", isExpanded: $showAdvanced) {
             VStack(alignment: .leading, spacing: 12) {
-                Text(SteamUIExperiment.steam64 ? "Steam 64-bit · experimental" : "Steam 32-bit · legacy").font(.caption).foregroundStyle(.secondary)
+                Text(SteamUIExperiment.steam64 ? "Steam 64-bit · experimental" : "Steam 32-bit · legacy").font(.caption).ideckForeground(.secondary)
                 Button("JIT settings / Import pairing file", action: setupJIT).disabled(busy)
                 Button("Verify / Repair Steam64") { state.installSteam64() }.disabled(!state.canManageEnvironment || busy)
                 if state.canRestoreEnvironment {
@@ -1095,7 +1137,7 @@ struct IDeckLauncher: View {
                 Button("Sign in / Change Steam account", action: account).disabled(!launchEnabled)
                 Toggle("Open Big Picture automatically next time", isOn: $state.autoStart)
                 Button("Runtime diagnostics", action: diagnostics).disabled(busy)
-            }.buttonStyle(.bordered).padding(.top, 12)
+            }.ideckBorderedButton().padding(.top, 12)
         }.id(6)
     }
     var body: some View {
@@ -1103,48 +1145,62 @@ struct IDeckLauncher: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     HStack(spacing: 14) {
-                        Image(systemName: "gamecontroller.fill").font(.largeTitle).foregroundStyle(.cyan)
+                        Image(systemName: "gamecontroller.fill").font(.largeTitle).ideckForeground(.cyan)
                         VStack(alignment: .leading, spacing: 4) {
                             Text("iDeck").font(.largeTitle.bold())
-                            Text("Your Steam library. On your iPhone.").foregroundStyle(.secondary)
+                            Text("Your Steam library. On your iPhone.").ideckForeground(.secondary)
                         }
                     }
                     Text("Set up and play").font(.title2.bold())
-                    Text("Follow the highlighted step. iDeck checks the rest automatically.").font(.subheadline).foregroundStyle(.secondary)
+                    Text("Follow the highlighted step. iDeck checks the rest automatically.").font(.subheadline).ideckForeground(.secondary)
                     automaticChecks
                     VStack(spacing: 0) {
                         ForEach(Array(IDeckSetupStep.allCases.enumerated()), id: \.element.id) { index, step in stepRow(step, number: index + 1) }
                     }
-                    if let error = state.error { Text(error).foregroundStyle(.orange).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
+                    if let error = state.error { Text(error).ideckForeground(.orange).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
                     Button(action: start) {
                         Label("Launch Steam Big Picture", systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity).padding(12)
-                    }.buttonStyle(.borderedProminent).disabled(!launchEnabled).id(5)
+                    }.ideckProminentButton().disabled(!launchEnabled).id(5)
                     Text("Sign in inside Steam when it opens. A controller, direct touch and the floating menu are available after launch.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).ideckForeground(.secondary)
                     advancedOptions
                     Text("Powered by Madeira · Genuine Windows Steam · Experimental compatibility")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).ideckForeground(.secondary)
                 }.padding(24).padding(.bottom, 48).frame(maxWidth: 660).frame(maxWidth: .infinity)
             }.background(Color(.systemGroupedBackground))
-            .onChange(of: selection) { _, value in withAnimation { proxy.scrollTo(value, anchor: .center) } }
+            .ideckOnChange(of: selection) { value in withAnimation { proxy.scrollTo(value, anchor: .center) } }
         }
         .onAppear { state.checkPrerequisites(); LibraryController.shared.configure(enabled: true, ownsInput: true) }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { state.checkPrerequisites() } }
-        .onChange(of: jit.busy) { _, busy in if !busy { state.checkPrerequisites() } }
-        .onChange(of: state.lastChecked) { _, _ in
+        .ideckOnChange(of: scenePhase) { phase in if phase == .active { state.checkPrerequisites() } }
+        .ideckOnChange(of: jit.busy) { busy in if !busy { state.checkPrerequisites() } }
+        .ideckOnChange(of: state.lastChecked) { _ in
             // Scroll only after the complete scan; intermediate unchecked rows
             // must not pull the user back to the first card while pairing.
+#if IDECK_IOS14
+            selection = flow.next.flatMap { IDeckSetupStep.allCases.firstIndex(of: $0) }.map { $0 + 1 } ?? 4
+#else
             selection = flow.next.flatMap { IDeckSetupStep.allCases.firstIndex(of: $0) }.map { $0 + 1 } ?? 5
+#endif
         }
-        .onChange(of: pairing.phase) { _, phase in
+#if !IDECK_IOS14
+        .ideckOnChange(of: pairing.phase) { phase in
             if case .paired = phase { state.checkPrerequisites() }
             else if pairing.active { selection = 3 }
         }
+#endif
         .onDisappear { LibraryController.shared.configure(enabled: true, ownsInput: false) }
         .onReceive(LibraryController.shared.commands) { command in
+#if IDECK_IOS14
+            guard !jit.showSetup else { return }
+#else
             guard !pairing.active, !jit.showSetup else { return }
+#endif
             if command == "up" { selection = max(0, selection - 1) }
+#if IDECK_IOS14
+            if command == "down" { selection = min(5, selection + 1) }
+#else
             if command == "down" { selection = min(6, selection + 1) }
+#endif
             if command == "accept" { accept() }
         }
     }
@@ -1198,25 +1254,25 @@ struct IDeckHUD: View {
                                     }.id(index).disabled((3...4).contains(index) && (!state.controlReady || state.controlBusy))
                                 }
                                 if !state.controlReady { Text("Connecting Steam controls…").font(.caption) }
-                                if let message=state.controlStatus { Text(message).font(.caption).foregroundStyle(.secondary) }
+                                if let message=state.controlStatus { Text(message).font(.caption).ideckForeground(.secondary) }
                                 if let notice=state.runtimeNotice {
                                     VStack(alignment:.leading,spacing:5) {
                                         Label("Runtime diagnostics",systemImage:"info.circle").font(.caption.bold())
-                                        Text(notice).font(.caption).foregroundStyle(.secondary)
+                                        Text(notice).font(.caption).ideckForeground(.secondary)
                                     }.accessibilityElement(children:.combine)
                                 }
                             }.padding(20)
                         }.frame(width:min(390,max(240,geo.size.width-32)),height:min(560,max(180,geo.size.height-insets.top-insets.bottom-24)))
-                            .background(.regularMaterial,in:RoundedRectangle(cornerRadius:24))
+                            .ideckMaterialBackground(.regular,in:RoundedRectangle(cornerRadius:24))
                             .padding(.top,max(insets.top,12)).padding(.trailing,max(insets.trailing,12))
-                            .onChange(of:selection) { _,value in reader.scrollTo(value,anchor:.center) }
+                            .ideckOnChange(of:selection) { value in reader.scrollTo(value,anchor:.center) }
                     }
                 } else {
                     Button { state.menu=true } label: {
                         Image(systemName:"line.3.horizontal").font(.title3.bold()).frame(width:48,height:48)
-                    }.buttonStyle(.plain).background(.regularMaterial,in:Circle())
+                    }.buttonStyle(.plain).ideckMaterialBackground(.regular,in:Circle())
                         .accessibilityLabel("iDeck options — drag to move")
-                        .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { state.menuRect=$0 }
+                        .modifier(IDeckFrameReporter { state.menuRect = $0 })
                         .highPriorityGesture(DragGesture(minimumDistance:8).onChanged { value in
                             if dragBase==nil { dragBase=resting };drag=value.translation
                         }.onEnded { value in
@@ -1230,15 +1286,15 @@ struct IDeckHUD: View {
             }.frame(width:geo.size.width,height:geo.size.height,alignment:.topTrailing)
         }.preferredColorScheme(.dark)
         .onAppear { LibraryController.shared.configure(enabled:true,ownsInput:state.menu) }
-        .onChange(of:state.menu) { _,open in LibraryController.shared.configure(enabled:true,ownsInput:open) }
-        .onChange(of:controls.visible) { _,visible in
+        .ideckOnChange(of:state.menu) { open in LibraryController.shared.configure(enabled:true,ownsInput:open) }
+        .ideckOnChange(of:controls.visible) { visible in
             if visible && !controls.controls.contains(where: { $0.action.padName.map(TouchPadAction.supported) ?? false }) {
                 ControlPresetsModel.shared.load(ControlPresetLayout.xboxID,screen:ControlPresetsModel.currentScreen(),reason:"ideck-controller-overlay")
             }
         }
-        .confirmationDialog("Exit the running game and return to Steam?",isPresented:$confirmExit,titleVisibility:.visible) {
-            Button("Exit game",role:.destructive) { state.command(.exitGame) }
-        } message: { Text("The game receives a normal close request. Confirm any save prompt inside the game.") }
+        .ideckConfirmationDialog("Exit the running game and return to Steam?", isPresented: $confirmExit,
+                                 message: "The game receives a normal close request. Confirm any save prompt inside the game.",
+                                 actions: [.init("Exit game", role: .destructive) { state.command(.exitGame) }])
         .sheet(isPresented:$showSettings) { AllSettingsView() }
         .onReceive(LibraryController.shared.commands) { command in
             if command=="menu" { state.menu.toggle() }

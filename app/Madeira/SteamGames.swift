@@ -504,13 +504,13 @@ struct SteamGamesSection: View {
                         let names = steam.cloudUndecided.compactMap { id in model.games.first { $0.id == id }?.name }
                         Label("Steam Cloud: \(names.joined(separator: ", ")) \(names.count == 1 ? "has" : "have") saves that differ from this device's. Open the game's details to choose which to keep.",
                               systemImage: "exclamationmark.icloud")
-                            .font(.footnote).foregroundStyle(.orange)
+                            .font(.footnote).ideckForeground(.orange)
                     }
                     if let waiting = steam.cloudWaitingFor {
                         HStack(spacing: 8) {
                             ProgressView()
                             Text("Syncing \(model.games.first { $0.id == waiting }?.name ?? "the game")'s Steam Cloud saves, then starting it…")
-                        }.font(.footnote).foregroundStyle(.secondary)
+                        }.font(.footnote).ideckForeground(.secondary)
                     }
                     if hideInstalled && collapsible {
                         EmptyView()
@@ -520,7 +520,7 @@ struct SteamGamesSection: View {
                         }
                     } else if signedIn && !steam.refreshing && groups.notInstalled.isEmpty && search.isEmpty {
                         Text(steam.libraryUpdated == nil ? "Pull down to load your Steam library."
-                             : "No Windows games were found in this Steam library.").foregroundStyle(.secondary)
+                             : "No Windows games were found in this Steam library.").ideckForeground(.secondary)
                     }
                     }
                     if part != .installed && signedIn && !groups.notInstalled.isEmpty {
@@ -529,10 +529,10 @@ struct SteamGamesSection: View {
                         } label: {
                             HStack {
                                 Text("Not installed").font(.headline)
-                                Text("\(groups.notInstalled.count)").font(.subheadline).foregroundStyle(.secondary)
+                                Text("\(groups.notInstalled.count)").font(.subheadline).ideckForeground(.secondary)
                                 Spacer()
                                 Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                                    .rotationEffect(.degrees(showUninstalled ? 90 : 0)).foregroundStyle(.secondary)
+                                    .rotationEffect(.degrees(showUninstalled ? 90 : 0)).ideckForeground(.secondary)
                             }.contentShape(Rectangle()).frame(minHeight: 44)
                         }.buttonStyle(.plain)
                             .accessibilityValue(showUninstalled ? "Shown" : "Hidden")
@@ -553,7 +553,7 @@ struct SteamGamesSection: View {
             model.refresh()
             if libraryEnabled { steam.start(); steam.reconcileSession() }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .ideckOnChange(of: scenePhase) { phase in
             if phase == .active { model.refresh(); if libraryEnabled { steam.reconcileSession() } }
         }
         .sheet(item: $selected) { selection in
@@ -563,9 +563,10 @@ struct SteamGamesSection: View {
             }
         }
         .sheet(isPresented: $showSignIn) { SteamSignInView() }
-        .alert("Steam", isPresented: Binding(get: { steam.error != nil }, set: { if !$0 { steam.error = nil } })) {
-            Button("OK", role: .cancel) { steam.error = nil }
-        } message: { Text(steam.error ?? "") }
+        .ideckAlert("Steam",
+                    isPresented: Binding(get: { steam.error != nil }, set: { if !$0 { steam.error = nil } }),
+                    message: steam.error ?? "",
+                    actions: [.init("OK", role: .cancel) { steam.error = nil }])
     }
 
     private func cell(_ item: SteamGamesRules.Item, list: Bool, dense: Bool) -> some View {
@@ -594,16 +595,16 @@ struct SteamSignInCard: View {
     var body: some View {
         Button(action: signIn) {
             HStack(spacing: 14) {
-                Image(systemName: "person.crop.circle.badge.plus").font(.system(size: 30)).foregroundStyle(.tint)
+                Image(systemName: "person.crop.circle.badge.plus").font(.system(size: 30)).ideckForegroundTint()
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Sign in to Steam").font(.headline)
                     Text("See your Steam games here and install them without leaving Madeira.")
-                        .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                        .font(.subheadline).ideckForeground(.secondary).multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).ideckForeground(.tertiary)
             }.padding(14)
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                .ideckBackground(Color.ideckUI(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
         }.buttonStyle(.plain)
     }
 }
@@ -624,16 +625,16 @@ struct SteamGameArtwork: View {
         let urls = SteamGamesRules.artwork(appID: appID) { steam.game($0) }
         GeometryReader { geometry in
             ZStack {
-                Color(uiColor: .secondarySystemFill)
+                Color.ideckUI(.secondarySystemFill)
                 if !notDownloaded {
-                    Image(systemName: "gamecontroller.fill").font(.largeTitle).foregroundStyle(.secondary)
+                    Image(systemName: "gamecontroller.fill").font(.largeTitle).ideckForeground(.secondary)
                 }
-                AsyncImage(url: index < urls.count ? urls[index] : nil) { phase in
+                IDeckAsyncImage(url: index < urls.count ? urls[index] : nil) { phase in
                     switch phase {
                     case .success(let image):
                         image.resizable().scaledToFill()
                             .frame(width: geometry.size.width, height: geometry.size.height).clipped()
-                            .overlay { if notDownloaded { SteamArtworkBlurSpot(image: image, size: geometry.size) } }
+                            .ideckOverlay { if notDownloaded { SteamArtworkBlurSpot(image: image, size: geometry.size) } }
                     case .failure:
                         Color.clear.onAppear { if index + 1 < urls.count { index += 1 } }
                     default:
@@ -644,7 +645,7 @@ struct SteamGameArtwork: View {
             .frame(width: geometry.size.width, height: geometry.size.height).clipped()
         }
         .accessibilityHidden(true)
-        .task(id: appID) { index = 0 }
+        .ideckTask(id: appID) { index = 0 }
     }
 }
 
@@ -717,40 +718,40 @@ struct SteamGameCell: View {
                 // One short row per game.
                 HStack(spacing: 10) {
                     SteamGameArtwork(appID: item.id, notDownloaded: notDownloaded).frame(width: 28, height: 42)
-                        .overlay { if notDownloaded { notDownloadedFace(.caption) } }
+                        .ideckOverlay { if notDownloaded { notDownloadedFace(.caption) } }
                         .clipShape(RoundedRectangle(cornerRadius: 5))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.name).font(.subheadline.weight(.semibold)).lineLimit(1)
                         if let download { SteamDownloadStatus(download: download) }
                         else if let summary = steam.playtime[item.id]?.summary {
-                            Text(summary).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            Text(summary).font(.caption2).ideckForeground(.secondary).lineLimit(1)
                         }
                     }
                     Spacer(minLength: 6)
                     pills(status, entry).fixedSize()
                 }.padding(.horizontal, 8).padding(.vertical, 5)
-                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+                    .ideckBackground(Color.ideckUI(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
             } else if list {
                 HStack(spacing: 14) {
                     SteamGameArtwork(appID: item.id, notDownloaded: notDownloaded).frame(width: 48, height: 72)
-                        .overlay { overlay(download) }
-                        .overlay { if notDownloaded { notDownloadedFace(.title3) } }
+                        .ideckOverlay { overlay(download) }
+                        .ideckOverlay { if notDownloaded { notDownloadedFace(.title3) } }
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                     VStack(alignment: .leading, spacing: 8) {
                         Text(item.name).font(.headline).lineLimit(2)
                         if let download { SteamDownloadStatus(download: download) } else { pills(status, entry) }
                         if download == nil, let summary = steam.playtime[item.id]?.summary {
-                            Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(summary).font(.caption).ideckForeground(.secondary).lineLimit(1)
                         }
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                }.padding(10).background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).ideckForeground(.tertiary)
+                }.padding(10).ideckBackground(Color.ideckUI(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     SteamGameArtwork(appID: item.id, notDownloaded: notDownloaded).aspectRatio(2.0 / 3.0, contentMode: .fit)
-                        .overlay { overlay(download) }
-                        .overlay { if notDownloaded { notDownloadedFace(.largeTitle) } }
+                        .ideckOverlay { overlay(download) }
+                        .ideckOverlay { if notDownloaded { notDownloadedFace(.largeTitle) } }
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .modifier(LibraryCardArtworkPress { pressed, bounds in
                             AmbientGlowItem(id: "steam-\(item.id)", seed: item.id, art: .steam(item.id), dimmed: notDownloaded,
@@ -759,16 +760,16 @@ struct SteamGameCell: View {
                     Text(item.name).font(.subheadline.weight(.semibold)).lineLimit(2)
                     pills(status, entry)
                     if let played = steam.playtime[item.id]?.played {
-                        Text(played).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        Text(played).font(.caption2).ideckForeground(.secondary).lineLimit(1)
                     }
                 }.padding(4)
             }
         }
-        .foregroundStyle(.primary)
+        .ideckForeground(.primary)
         .accessibilityElement(children: .combine)
         // Read once per install folder, build and picked program, and again when Steam's
         // launch configuration arrives (LibraryModel.refreshSteamMetadata).
-        .task(id: "\(status.showsFormat) \(item.installed?.windowsInstallPath ?? "") \(games.builds[item.id] ?? 0) " +
+        .ideckTask(id: "\(status.showsFormat) \(item.installed?.windowsInstallPath ?? "") \(games.builds[item.id] ?? 0) " +
                   "\(entry?.steamProgram ?? "") \(steam.game(item.id)?.launches != nil)", priority: .utility) {
             if status.showsFormat, let game = item.installed { await library.refreshSteamMetadata(game, title: item.name) }
         }
@@ -778,7 +779,7 @@ struct SteamGameCell: View {
     /// size, and "Update" when a newer build exists); any other state its badge.
     @ViewBuilder private func pills(_ status: SteamGamesRules.Status, _ entry: LibraryEntry?) -> some View {
         if status.showsFormat, let entry {
-            LibraryBadges(entry: entry, note: status.badge).foregroundStyle(.secondary)
+            LibraryBadges(entry: entry, note: status.badge).ideckForeground(.secondary)
         } else if let text = status.badge {
             badge(text)
         }
@@ -788,8 +789,8 @@ struct SteamGameCell: View {
         Text(text)
             .font(.caption2.weight(.medium)).lineLimit(1)
             .padding(.horizontal, 5).padding(.vertical, 4)
-            .background(.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
-            .foregroundStyle(.secondary)
+            .ideckBackground(.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+            .ideckForeground(.secondary)
     }
 
     /// A game that is not downloaded: its artwork dimmed with black, which darkens it
@@ -801,7 +802,7 @@ struct SteamGameCell: View {
         ZStack {
             Color.black.opacity(0.4)
             Image(systemName: "icloud.and.arrow.down").font(font.weight(.medium))
-                .foregroundStyle(.white.opacity(0.5))
+                .ideckForeground(.white.opacity(0.5))
         }
     }
 
@@ -811,10 +812,10 @@ struct SteamGameCell: View {
                 Color.black.opacity(0.45)
                 switch download.state {
                 case .active:
-                    ProgressView(value: download.progress.fraction).progressViewStyle(.circular).tint(.white)
-                case .queued: Image(systemName: "clock").font(.title2).foregroundStyle(.white)
-                case .paused: Image(systemName: "pause.circle.fill").font(.title).foregroundStyle(.white)
-                case .failed: Image(systemName: "exclamationmark.triangle.fill").font(.title2).foregroundStyle(.yellow)
+                    ProgressView(value: download.progress.fraction).progressViewStyle(.circular).ideckTint(.white)
+                case .queued: Image(systemName: "clock").font(.title2).ideckForeground(.white)
+                case .paused: Image(systemName: "pause.circle.fill").font(.title).ideckForeground(.white)
+                case .failed: Image(systemName: "exclamationmark.triangle.fill").font(.title2).ideckForeground(.yellow)
                 }
             }
         }
@@ -827,7 +828,7 @@ struct SteamDownloadStatus: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ProgressView(value: download.progress.fraction)
-            Text(caption).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            Text(caption).font(.caption).ideckForeground(.secondary).monospacedDigit()
         }
     }
     private var caption: String {
@@ -872,7 +873,7 @@ struct SteamGameSheet: View {
     var body: some View {
         let owned = SteamOwnedLibrary.enabled ? steam.owned : []
         let item = SteamGamesRules.items(installed: games.games, owned: owned, search: "").first { $0.id == appID }
-        NavigationStack {
+        IDeckNavigationStack {
             Form {
                 if let item {
                     Section {
@@ -882,31 +883,31 @@ struct SteamGameSheet: View {
                             VStack(alignment: .leading, spacing: 12) {
                                 Text(item.name).font(.title2.bold())
                                 if let summary = steam.playtime[appID]?.summary {
-                                    Text(summary).font(.subheadline).foregroundStyle(.secondary)
+                                    Text(summary).font(.subheadline).ideckForeground(.secondary)
                                 }
                                 primaryAction(item)
                             }
                         }.padding(.vertical, 24)
                             .listRowBackground(
                                 SteamGameArtwork(appID: appID).blur(radius: 4)
-                                    .overlay(Color(uiColor: .secondarySystemGroupedBackground).opacity(0.55))
+                                    .overlay(Color.ideckUI(.secondarySystemGroupedBackground).opacity(0.55))
                                     .clipped()
                             )
                     }
                     if let download = steam.downloads[appID] {
                         Section("Download") {
                             SteamDownloadStatus(download: download)
-                            Button("Cancel download", role: .destructive) { confirmCancel = true }
+                            IDeckDestructiveButton("Cancel download") { confirmCancel = true }
                             if case .failed = download.state {
                                 Text("Downloaded parts are kept. Try again to continue where it stopped.")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).ideckForeground(.secondary)
                             }
                         }
                     }
                     Section {
-                        if let freeSpace { LabeledContent("Free space on this device", value: formatBytes(freeSpace)) }
+                        if let freeSpace { IDeckLabeledContent("Free space on this device", value: formatBytes(freeSpace)) }
                         Text(SteamGameSheet.downloadNote)
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).ideckForeground(.secondary)
                     }
                     Section {
                         Link(destination: URL(string: "https://store.steampowered.com/app/\(appID)/")!) {
@@ -914,23 +915,22 @@ struct SteamGameSheet: View {
                         }
                     }
                 } else {
-                    ContentUnavailableView("Game unavailable", systemImage: "questionmark.square.dashed",
-                                           description: Text("Refresh your Steam library and try again."))
+                    IDeckContentUnavailableView("Game unavailable", systemImage: "questionmark.square.dashed",
+                                                description: Text("Refresh your Steam library and try again."))
                 }
             }
             .navigationTitle("Steam").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .task(id: steam.downloads[appID]?.state) {
+            .ideckTask(id: steam.downloads[appID]?.state) {
                 partial = steam.hasPartialDownload(appID)
                 let values = try? URL.documentsDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
                 freeSpace = values?.volumeAvailableCapacityForImportantUsage
             }
-            .confirmationDialog("Cancel this download? Downloaded files are deleted.", isPresented: $confirmCancel, titleVisibility: .visible) {
-                Button("Cancel download", role: .destructive) {
-                    steam.cancelInstall(appID, installed: games.games.contains { $0.id == appID })
-                }
-                Button("Keep downloading", role: .cancel) {}
-            }
+            .ideckConfirmationDialog("Cancel this download? Downloaded files are deleted.", isPresented: $confirmCancel,
+                                     actions: [.init("Cancel download", role: .destructive) {
+                                         steam.cancelInstall(appID, installed: games.games.contains { $0.id == appID })
+                                     },
+                                               .init("Keep downloading", role: .cancel)])
         }
     }
 
@@ -944,23 +944,23 @@ struct SteamGameSheet: View {
                 dismiss(); open(entry)
             } label: {
                 HStack(spacing: 10) { Image(systemName: "play.fill"); Text("Open").fontWeight(.semibold) }.frame(minWidth: 100, minHeight: 30)
-            }.buttonStyle(.borderedProminent)
+            }.ideckProminentButton()
         } else if let download = steam.downloads[appID] {
             switch download.state {
             case .active, .queued:
                 Button { steam.pause(appID) } label: { steamActionLabel("Pause", symbol: "pause.fill") }
-                    .buttonStyle(.bordered)
+                    .ideckBorderedButton()
             case .paused:
                 Button { steam.install(appID) } label: { steamActionLabel("Resume", symbol: "arrow.down.circle.fill") }
-                    .buttonStyle(.borderedProminent)
+                    .ideckProminentButton()
             case .failed:
                 Button { steam.install(appID) } label: { steamActionLabel("Try again", symbol: "arrow.clockwise") }
-                    .buttonStyle(.borderedProminent)
+                    .ideckProminentButton()
             }
         } else if item.owned != nil {
             Button { steam.install(appID) } label: {
                 steamActionLabel(partial ? "Resume download" : "Install", symbol: "arrow.down.circle.fill")
-            }.buttonStyle(.borderedProminent).disabled(!steam.signedIn)
+            }.ideckProminentButton().disabled(!steam.signedIn)
         }
     }
 }
@@ -1001,29 +1001,28 @@ struct SteamCloudQuitRow: View {
     var body: some View {
         if SteamOwnedLibrary.cloudQuitEnabled, steam.signedIn {
             VStack(alignment: .leading, spacing: 8) {
-                Button("Upload saves and close Madeira", systemImage: "icloud.and.arrow.up") { run(replaceCloud: false) }
+                IDeckSystemImageButton("Upload saves and close Madeira", systemImage: "icloud.and.arrow.up") { run(replaceCloud: false) }
                     .disabled(working)
                 switch steam.cloudQuit {
                 case .working(let text):
                     HStack(spacing: 10) { ProgressView(); Text(text).font(.callout) }
                 case .done(let count):
                     Label(count == 0 ? "Steam Cloud is already up to date. Closing…" : "Uploaded \(count) save\(count == 1 ? "" : "s"). Closing…",
-                          systemImage: "checkmark.circle.fill").font(.callout).foregroundStyle(.green)
+                          systemImage: "checkmark.circle.fill").font(.callout).ideckForeground(.green)
                 case .failed(let message):
-                    Text("Not uploaded, Madeira stays open: \(message)").font(.callout).foregroundStyle(.orange)
+                    Text("Not uploaded, Madeira stays open: \(message)").font(.callout).ideckForeground(.orange)
                 case .conflict(let count):
                     Text("Not uploaded: \(count) save\(count == 1 ? " was" : "s were") also changed in Steam Cloud, by another device or with no record of a sync here. Uploading would replace the cloud's \(count == 1 ? "copy" : "copies").")
-                        .font(.callout).foregroundStyle(.orange)
-                    Button("Replace the Steam Cloud saves and close", role: .destructive) { confirmReplace = true }
-                        .confirmationDialog("Replace the Steam Cloud saves with this device's?", isPresented: $confirmReplace, titleVisibility: .visible) {
-                            Button("Replace the cloud saves", role: .destructive) { run(replaceCloud: true) }
-                            Button("Cancel", role: .cancel) { }
-                        } message: { Text("The saves in Steam Cloud are overwritten for every device. Their current copies are saved first, in Files › Madeira › Steam Cloud Backups.") }
+                        .font(.callout).ideckForeground(.orange)
+                    IDeckDestructiveButton("Replace the Steam Cloud saves and close") { confirmReplace = true }
+                        .ideckConfirmationDialog("Replace the Steam Cloud saves with this device's?", isPresented: $confirmReplace,
+                                                 message: "The saves in Steam Cloud are overwritten for every device. Their current copies are saved first, in Files › Madeira › Steam Cloud Backups.",
+                                                 actions: [.init("Replace the cloud saves", role: .destructive) { run(replaceCloud: true) }])
                 case nil:
                     EmptyView()
                 }
                 Text("Save in the game first. Uploads this game's saves to Steam Cloud, then closes Madeira; Steam in this session is signed out when the upload starts.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).ideckForeground(.secondary)
             }
         }
     }
@@ -1073,24 +1072,24 @@ struct SteamCloudSection: View {
     @ViewBuilder private var rows: some View {
         let state = steam.cloud[appID]
         if !steam.signedIn {
-            Text("Sign in to Steam to use Steam Cloud.").foregroundStyle(.secondary)
+            Text("Sign in to Steam to use Steam Cloud.").ideckForeground(.secondary)
         } else if let state {
             switch state.phase {
             case .checking:
-                HStack(spacing: 10) { ProgressView(); Text("Checking Steam Cloud…").foregroundStyle(.secondary) }
+                HStack(spacing: 10) { ProgressView(); Text("Checking Steam Cloud…").ideckForeground(.secondary) }
             case .downloading(let done, let total):
                 ProgressView(value: Double(done), total: Double(max(total, 1))) { Text("Downloading \(done) of \(total)") }
             case .uploading(let done, let total):
                 ProgressView(value: Double(done), total: Double(max(total, 1))) { Text("Uploading \(done) of \(total)") }
             case .failed(let message):
-                Text(message).font(.callout).foregroundStyle(.orange)
+                Text(message).font(.callout).ideckForeground(.orange)
                 Button("Try again") { Task { await steam.syncCloud(appID) } }
             case .ready:
                 ready(state)
             }
         } else {
-            Text("Not synced yet.").foregroundStyle(.secondary)
-                .task { await steam.syncCloud(appID) }
+            Text("Not synced yet.").ideckForeground(.secondary)
+                .ideckTask { await steam.syncCloud(appID) }
             Button("Sync now") { Task { await steam.syncCloud(appID) } }
         }
     }
@@ -1100,57 +1099,53 @@ struct SteamCloudSection: View {
         let conflicts = state.conflicts
         let same = audit.count(.same)
         if audit.entries.isEmpty {
-            Text("No saves in Steam Cloud or on this device for this game.").foregroundStyle(.secondary)
+            Text("No saves in Steam Cloud or on this device for this game.").ideckForeground(.secondary)
         }
         if !conflicts.isEmpty {
             let missing = conflicts.filter { $0.kind == .cloudOnly }.count
             Label(missing == conflicts.count ? "\(Self.saves(missing)) synced here before \(missing == 1 ? "is" : "are") missing on this device"
                   : "\(Self.saves(conflicts.count)) differ between Steam Cloud and this device", systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+                .ideckForeground(.orange)
             ForEach(conflicts) { entry in
                 VStack(alignment: .leading, spacing: 3) {
                     Text(entry.name).font(.subheadline.weight(.medium))
                     Text("Steam Cloud: \(Self.when(entry.cloudTime)) · \(Self.size(entry.cloudSize))\(entry.kind != .cloudOnly && entry.cloudTime > entry.localTime ? " · newer" : "")")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).ideckForeground(.secondary)
                     Text(entry.kind == .cloudOnly ? "This device: missing (it was synced here before)"
                          : "This device: \(Self.when(entry.localTime)) · \(Self.size(entry.localSize))\(entry.localTime > entry.cloudTime ? " · newer" : "")")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).ideckForeground(.secondary)
                 }
             }
             Text("Nothing is changed until you choose which to keep.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).ideckForeground(.secondary)
             Button("Keep the Steam Cloud saves…") { confirmCloud = true }
-                .confirmationDialog("Use the Steam Cloud version of \(Self.saves(conflicts.count)) on this device? This device's copies are saved first, in Files › Madeira › Steam Cloud Backups.",
-                                    isPresented: $confirmCloud, titleVisibility: .visible) {
-                    Button("Use the Steam Cloud saves", role: .destructive) { Task { await steam.resolveCloud(appID, useCloud: true) } }
-                    Button("Cancel", role: .cancel) {}
-                }
+                .ideckConfirmationDialog("Use the Steam Cloud version of \(Self.saves(conflicts.count)) on this device? This device's copies are saved first, in Files › Madeira › Steam Cloud Backups.",
+                                         isPresented: $confirmCloud,
+                                         actions: [.init("Use the Steam Cloud saves", role: .destructive) { Task { await steam.resolveCloud(appID, useCloud: true) } }])
             Button("Keep this device's saves…") { confirmDevice = true }
-                .confirmationDialog("Keep this device's version of \(Self.saves(conflicts.count))? Saves that differ replace Steam Cloud's for every device; the cloud's copies are saved first, in Files › Madeira › Steam Cloud Backups. Saves missing on this device stay missing, and Steam Cloud keeps them.",
-                                    isPresented: $confirmDevice, titleVisibility: .visible) {
-                    Button("Keep this device's saves", role: .destructive) { Task { await steam.resolveCloud(appID, useCloud: false) } }
-                    Button("Cancel", role: .cancel) {}
-                }
+                .ideckConfirmationDialog("Keep this device's version of \(Self.saves(conflicts.count))? Saves that differ replace Steam Cloud's for every device; the cloud's copies are saved first, in Files › Madeira › Steam Cloud Backups. Saves missing on this device stay missing, and Steam Cloud keeps them.",
+                                         isPresented: $confirmDevice,
+                                         actions: [.init("Keep this device's saves", role: .destructive) { Task { await steam.resolveCloud(appID, useCloud: false) } }])
         } else if !audit.entries.isEmpty {
             let waiting = audit.count(.differ) + audit.count(.cloudOnly) + audit.count(.localOnly)
             if waiting == 0 {
-                Label("In sync", systemImage: "checkmark.icloud").foregroundStyle(.secondary)
+                Label("In sync", systemImage: "checkmark.icloud").ideckForeground(.secondary)
             } else {
                 // One-sided leftovers: a file deleted on one side, or automatic sync turned off.
-                LabeledContent("Not synced", value: Self.saves(waiting))
+                IDeckLabeledContent("Not synced", value: Self.saves(waiting))
             }
         }
-        if same > 0 { LabeledContent("Same on both", value: "\(same)") }
+        if same > 0 { IDeckLabeledContent("Same on both", value: "\(same)") }
         if let problem = state.problem {
-            Text(problem).font(.callout).foregroundStyle(.orange)
+            Text(problem).font(.callout).ideckForeground(.orange)
         }
         if let last = state.lastDownload, last.files > 0 {
             Text("Downloaded \(Self.saves(last.files))."
                  + (last.backedUp > 0 ? " \(Self.saves(last.backedUp)) replaced on this device \(last.backedUp == 1 ? "was" : "were") backed up." : ""))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).ideckForeground(.secondary)
         }
         if let last = state.lastUpload, last > 0 {
-            Text("Uploaded \(Self.saves(last)).").font(.caption).foregroundStyle(.secondary)
+            Text("Uploaded \(Self.saves(last)).").font(.caption).ideckForeground(.secondary)
         }
         Button("Sync now") { Task { await steam.syncCloud(appID) } }
     }
@@ -1192,10 +1187,10 @@ struct SteamEntrySection: View {
             if direct {
                 // The game's own program, from Steam's launch configuration or chosen here.
                 if resolving && entry.steamProgram == nil {
-                    LabeledContent("Program") { ProgressView() }
+                    IDeckLabeledContent("Program") { ProgressView() }
                 } else if programs.isEmpty && entry.steamProgram == nil {
                     Text("No Windows program was found in this game's install folder.")
-                        .font(.caption).foregroundStyle(.orange)
+                        .font(.caption).ideckForeground(.orange)
                 } else {
                     Picker("Program", selection: Binding(get: { entry.steamProgram ?? "" }, set: { pick($0) })) {
                         if entry.steamProgram == nil { Text("Choose…").tag("") }
@@ -1203,16 +1198,16 @@ struct SteamEntrySection: View {
                     }.pickerStyle(.navigationLink)
                     if entry.steamProgramSource == "steam" {
                         if (entry.steamProgramArguments ?? "").isEmpty {
-                            Text("From Steam's launch configuration for this game.").font(.caption).foregroundStyle(.secondary)
+                            Text("From Steam's launch configuration for this game.").font(.caption).ideckForeground(.secondary)
                         } else {
-                            Text("From Steam's launch configuration for this game, with its arguments.").font(.caption).foregroundStyle(.secondary)
+                            Text("From Steam's launch configuration for this game, with its arguments.").font(.caption).ideckForeground(.secondary)
                         }
                     }
                 }
             } else {
                 if !dock.clientInstalled {
                     Text("Madeira Dock needs Valve's client components. Download them in Settings › Steam › Madeira Dock.")
-                        .font(.caption).foregroundStyle(.orange)
+                        .font(.caption).ideckForeground(.orange)
                 }
                 Toggle("Smaller JIT pool (512 MB) for this launch", isOn: $dock.compactPool)
                 // The game's One-time installs choice (Madeira Dock, DockInstallers).
@@ -1239,18 +1234,18 @@ struct SteamEntrySection: View {
                 Button { steam.repair(appID) } label: { Label("Repair installed files", systemImage: "arrow.triangle.2.circlepath") }
                     .disabled(!steam.signedIn)
                 Text("Checks installed content and downloads missing or changed files from the current Steam build.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).ideckForeground(.secondary)
             }
-            LabeledContent("App ID", value: String(appID))
-            if let freeSpace { LabeledContent("Free space on this device", value: formatBytes(freeSpace)) }
+            IDeckLabeledContent("App ID", value: String(appID))
+            if let freeSpace { IDeckLabeledContent("Free space on this device", value: formatBytes(freeSpace)) }
             if let status = dock.status {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Last Dock result").font(.caption).foregroundStyle(.secondary)
+                    Text("Last Dock result").font(.caption).ideckForeground(.secondary)
                     Text(status).font(.footnote)
                 }
             }
             if managed, download == nil {
-                Button("Uninstall", role: .destructive) { confirmUninstall = true }
+                IDeckDestructiveButton("Uninstall") { confirmUninstall = true }
             }
         } header: {
             Text("Steam")
@@ -1262,18 +1257,17 @@ struct SteamEntrySection: View {
             }
         }
         .onAppear { dock.refresh(); games.refresh() }
-        .task(id: download?.state) {
+        .ideckTask(id: download?.state) {
             let values = try? URL.documentsDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             freeSpace = values?.volumeAvailableCapacityForImportantUsage
         }
-        .task(id: "\(entry.steamStart ?? "dock") \(installed?.installed == true) \(download == nil)") { await resolveProgram() }
-        .confirmationDialog("Uninstall \(entry.title)? Its downloaded files are deleted from this device. Saves stored elsewhere are kept.",
-                            isPresented: $confirmUninstall, titleVisibility: .visible) {
-            Button("Uninstall", role: .destructive) {
-                if let installed { steam.uninstall(installed) }
-                uninstalled()
-            }
-        }
+        .ideckTask(id: "\(entry.steamStart ?? "dock") \(installed?.installed == true) \(download == nil)") { await resolveProgram() }
+        .ideckConfirmationDialog("Uninstall \(entry.title)? Its downloaded files are deleted from this device. Saves stored elsewhere are kept.",
+                                 isPresented: $confirmUninstall,
+                                 actions: [.init("Uninstall", role: .destructive) {
+                                     if let installed { steam.uninstall(installed) }
+                                     uninstalled()
+                                 }])
     }
 
     /// The Program picker's rows: the folder's programs, and a kept choice that is not among them.

@@ -16,17 +16,21 @@ struct SteamSignInView: View {
     @State private var account = ""
     @State private var password = ""
     @State private var code = ""
+#if IDECK_IOS14
+    @State private var focus: Field?
+#else
     @FocusState private var focus: Field?
+#endif
     private enum Field { case account, password, code }
 
     var body: some View {
-        NavigationStack {
+        IDeckNavigationStack {
             Form {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
                         Label("Sign in to Steam", systemImage: "person.crop.circle.fill").font(.title2.bold())
                         Text("Madeira keeps a Steam sign-in so it can start your Steam games with your own account.")
-                            .foregroundStyle(.secondary)
+                            .ideckForeground(.secondary)
                     }.padding(.vertical, 4)
                 }
                 if let name = steam.accountName {
@@ -43,11 +47,11 @@ struct SteamSignInView: View {
                     if method == .password { passwordSection } else { qrSection }
                 }
                 if let error = steam.signInError {
-                    Section { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
+                    Section { Label(error, systemImage: "exclamationmark.triangle.fill").ideckForeground(.red) }
                 }
                 Section {
                     Text("Madeira signs in with Steam directly. Your password is sent only to Steam and is never stored. A sign-in token is kept in this device's Keychain until you sign out.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).ideckForeground(.secondary)
                 }
             }
             .navigationTitle("Steam").navigationBarTitleDisplayMode(.inline)
@@ -61,21 +65,21 @@ struct SteamSignInView: View {
                 guard !steam.signedIn else { return }
                 if method == .qr { steam.beginQR() } else { focus = .account }
             }
-            .onChange(of: method) { _, value in
+            .ideckOnChange(of: method) { value in
                 steam.signInError = nil
                 guard !steam.signedIn else { return }
                 if value == .qr { steam.beginQR() } else { steam.cancelSignIn(); focus = .account }
             }
-            .onChange(of: steam.accountName) { _, name in if name != nil { dismiss() } }
-            .onChange(of: steam.guardPrompt) { _, prompt in if prompt?.codeType != nil { focus = .code } }
+            .ideckOnChange(of: steam.accountName) { name in if name != nil { dismiss() } }
+            .ideckOnChange(of: steam.guardPrompt) { prompt in if prompt?.codeType != nil { focus = .code } }
             .onDisappear { if !steam.signedIn { steam.cancelSignIn() } }
         }
     }
 
     private func signedInSection(_ name: String) -> some View {
         Section {
-            LabeledContent("Account", value: name)
-            Button("Sign out", role: .destructive) { steam.signOut() }
+            IDeckLabeledContent("Account", value: name)
+            IDeckDestructiveButton("Sign out") { steam.signOut() }
         } footer: {
             Text("Signing out removes the token from this device's Keychain.")
         }
@@ -84,11 +88,11 @@ struct SteamSignInView: View {
     private var passwordSection: some View {
         Section {
             TextField("Steam account name", text: $account)
-                .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
-                .focused($focus, equals: .account).submitLabel(.next).onSubmit { focus = .password }
+                .textContentType(.username).ideckTextInputAutocapitalization().autocorrectionDisabled()
+                .ideckFocused($focus, equals: .account).ideckSubmitLabel(.next).ideckOnSubmit { focus = .password }
             SecureField("Password", text: $password)
-                .textContentType(.password).focused($focus, equals: .password)
-                .submitLabel(.go).onSubmit(submit)
+                .textContentType(.password).ideckFocused($focus, equals: .password)
+                .ideckSubmitLabel(.go).ideckOnSubmit(submit)
             Button(action: submit) {
                 HStack {
                     Text("Sign in").fontWeight(.semibold)
@@ -113,9 +117,9 @@ struct SteamSignInView: View {
                      ? "Enter the Steam Guard code shown in the Steam app on your phone."
                      : "Enter the code Steam sent to your email" + (prompt.hint.isEmpty ? "." : " (\(prompt.hint))."))
                 TextField("Code", text: $code)
-                    .textContentType(.oneTimeCode).textInputAutocapitalization(.characters).autocorrectionDisabled()
-                    .font(.title3.monospaced()).focused($focus, equals: .code)
-                    .submitLabel(.go).onSubmit { steam.submitGuardCode(code) }
+                    .textContentType(.oneTimeCode).ideckTextInputAutocapitalization(.characters).autocorrectionDisabled()
+                    .font(.system(.title3, design: .monospaced)).ideckFocused($focus, equals: .code)
+                    .ideckSubmitLabel(.go).ideckOnSubmit { steam.submitGuardCode(code) }
                 Button {
                     steam.submitGuardCode(code)
                 } label: {
@@ -128,10 +132,10 @@ struct SteamSignInView: View {
                     Text(prompt.codeType == nil
                          ? "Approve this sign-in in the Steam app on your phone."
                          : "Or approve this sign-in in the Steam app.")
-                        .foregroundStyle(.secondary)
+                        .ideckForeground(.secondary)
                 }
             }
-            Button("Start over", role: .cancel) { code = ""; steam.cancelSignIn() }
+            Button("Start over") { code = ""; steam.cancelSignIn() }
         } header: { Text("Steam Guard") }
     }
 
@@ -140,7 +144,7 @@ struct SteamSignInView: View {
             if let image = steam.qrImage {
                 Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
                     .frame(maxWidth: 240).padding(12)
-                    .background(Color.white, in: RoundedRectangle(cornerRadius: 14))
+                    .ideckBackground(Color.white, in: RoundedRectangle(cornerRadius: 14))
                     .frame(maxWidth: .infinity)
                     .accessibilityLabel("Steam sign-in QR code")
                 Text("On another device, open the Steam app, go to Steam Guard, and scan this code.")
@@ -149,9 +153,9 @@ struct SteamSignInView: View {
                         Label("Open in the Steam app on this device", systemImage: "arrow.up.forward.app")
                     }
                 }
-                HStack(spacing: 12) { ProgressView(); Text("Waiting for approval…").foregroundStyle(.secondary) }
+                HStack(spacing: 12) { ProgressView(); Text("Waiting for approval…").ideckForeground(.secondary) }
             } else if steam.signInBusy {
-                HStack(spacing: 12) { ProgressView(); Text("Getting a sign-in code…").foregroundStyle(.secondary) }
+                HStack(spacing: 12) { ProgressView(); Text("Getting a sign-in code…").ideckForeground(.secondary) }
             } else {
                 Button("Get a new code") { steam.beginQR() }
             }
