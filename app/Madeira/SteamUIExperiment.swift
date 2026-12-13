@@ -518,11 +518,12 @@ struct IDeckPreflight {
 // Product steps represent user actions. Runtime preparation is part of Steam
 // installation; signing and address ownership remain mandatory automatic checks.
 enum IDeckSetupStep: String, CaseIterable, Identifiable {
-    case steam, connection,
+    case steam
+    case connection
 #if !IDECK_IOS14
-    pairing,
+    case pairing
 #endif
-    jit
+    case jit
     var id: String { rawValue }
     var title: String {
         switch self {

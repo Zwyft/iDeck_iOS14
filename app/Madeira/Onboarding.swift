@@ -208,7 +208,8 @@ struct OnboardingView: View {
 
     enum JITSetupPath: String {
 #if !IDECK_IOS14
-        case onDevice = "in-app", pairingFile = "pairing-file",
+        case onDevice = "in-app"
+        case pairingFile = "pairing-file"
 #endif
         case stikDebug = "stikdebug"
         /// After a way in is set up (iOS 27): the Madeira JIT shortcut, on its own page.
