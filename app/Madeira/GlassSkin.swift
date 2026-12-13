@@ -82,7 +82,11 @@ final class GlassSkin: NSObject {
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         link = CADisplayLink(target: self, selector: #selector(renderAll))
+#if !IDECK_IOS14
+        // iPadOS 14 has no preferredFrameRateRange; the link runs at the
+        // display's own rate.
         link?.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+#endif
         link?.add(to: .main, forMode: .common)
         LogStore.shared.log("[glass-skin] started")
     }

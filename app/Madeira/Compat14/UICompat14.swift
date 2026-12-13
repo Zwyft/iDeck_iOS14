@@ -611,3 +611,85 @@ extension View {
 #endif
     }
 }
+
+extension Color {
+    /// `.tertiary` arrived in iOS 15; `tertiaryLabel` is the iOS 13 UIColor.
+    static var ideckTertiary: Color {
+#if IDECK_IOS14
+        Color(UIColor.tertiaryLabel)
+#else
+        .tertiary
+#endif
+    }
+}
+
+extension Font {
+    /// `monospacedDigit()` (iOS 15); iPadOS 14 keeps the plain font.
+    func ideckMonospacedDigit() -> Font {
+#if IDECK_IOS14
+        self
+#else
+        monospacedDigit()
+#endif
+    }
+}
+
+extension View {
+    /// `monospacedDigit()` (iOS 15); iPadOS 14 keeps the plain font.
+    func ideckMonospacedDigit() -> some View {
+#if IDECK_IOS14
+        self
+#else
+        monospacedDigit()
+#endif
+    }
+
+    /// `mask(alignment:_:)` (iOS 15): the 14 build uses `mask(_:)`.
+    func ideckMask<Mask: View>(@ViewBuilder _ mask: () -> Mask) -> some View {
+#if IDECK_IOS14
+        self.mask(mask())
+#else
+        self.mask { mask() }
+#endif
+    }
+
+    /// `pickerStyle(.navigationLink)` (iOS 16): a menu holds the choices on 14.
+    func ideckNavigationLinkPickerStyle() -> some View {
+#if IDECK_IOS14
+        pickerStyle(MenuPickerStyle())
+#else
+        pickerStyle(.navigationLink)
+#endif
+    }
+}
+
+extension URL {
+    /// `URL.documentsDirectory` (iOS 16).
+    static var ideckDocumentsDirectory: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    }
+}
+
+/// `Date.formatted(date: .abbreviated, time: .shortened)` (iOS 15).
+func ideckAbbreviatedDate(_ date: Date) -> String {
+#if IDECK_IOS14
+    let formatter = DateFormatter()
+    formatter.dateStyle = .medium
+    formatter.timeStyle = .short
+    return formatter.string(from: date)
+#else
+    return date.formatted(date: .abbreviated, time: .shortened)
+#endif
+}
+
+/// `Date.formatted(date: .abbreviated, time: .omitted)` (iOS 15).
+func ideckAbbreviatedDay(_ date: Date) -> String {
+#if IDECK_IOS14
+    let formatter = DateFormatter()
+    formatter.dateStyle = .medium
+    formatter.timeStyle = .none
+    return formatter.string(from: date)
+#else
+    return date.formatted(date: .abbreviated, time: .omitted)
+#endif
+}

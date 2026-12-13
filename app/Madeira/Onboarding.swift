@@ -264,7 +264,9 @@ struct OnboardingView: View {
         }
 #endif
         .onAppear {
+#if !IDECK_IOS14
             jit.refreshPairingStatus()
+#endif
             signIn.refresh()
             dock.refresh()
             localDevVPNInstalled = LocalDevVPN.isInstalled
@@ -283,7 +285,7 @@ struct OnboardingView: View {
 
     private func primary(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: symbol).font(.system(.body, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 36)
+            Label(title, systemImage: symbol).font(.system(.body).weight(.semibold)).frame(maxWidth: .infinity, minHeight: 36)
         }.ideckProminentButton().ideckLargeControl()
     }
 
@@ -506,7 +508,7 @@ struct OnboardingView: View {
                 if done {
                     Image(systemName: "checkmark.circle.fill").ideckForeground(.green)
                 } else {
-                    Image(systemName: "chevron.right").ideckForeground(.tertiary)
+                    Image(systemName: "chevron.right").ideckForeground(.ideckTertiary)
                 }
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
@@ -578,7 +580,7 @@ struct OnboardingView: View {
             if let url = JITShortcutFile.url {
                 IDeckShareLink(item: url) {
                     Label("Add the shortcut", systemImage: "square.and.arrow.up")
-                        .font(.system(.body, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 36)
+                        .font(.system(.body).weight(.semibold)).frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .ideckBorderedButton().ideckLargeControl()
                 Text("Choose Shortcuts in the share sheet. Replace an older Madeira JIT shortcut rather than creating a second copy.")

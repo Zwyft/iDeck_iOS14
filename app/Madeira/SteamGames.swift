@@ -602,7 +602,7 @@ struct SteamSignInCard: View {
                         .font(.subheadline).ideckForeground(.secondary).multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).ideckForeground(.tertiary)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).ideckForeground(.ideckTertiary)
             }.padding(14)
                 .ideckBackground(Color.ideckUI(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
         }.buttonStyle(.plain)
@@ -668,7 +668,7 @@ private struct SteamArtworkBlurSpot: View {
                 image.resizable().scaledToFill()
                     .frame(width: size.width, height: size.height).clipped()
                     .blur(radius: side * Self.steps[i].blur, opaque: true)
-                    .mask {
+                    .ideckMask {
                         RadialGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.85), location: 0.35),
                                                .init(color: .black.opacity(0.35), location: 0.7), .init(color: .clear, location: 1)],
                                        center: .center, startRadius: 0, endRadius: side * Self.steps[i].radius)
@@ -745,7 +745,7 @@ struct SteamGameCell: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).ideckForeground(.tertiary)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).ideckForeground(.ideckTertiary)
                 }.padding(10).ideckBackground(Color.ideckUI(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
             } else {
                 VStack(alignment: .leading, spacing: 6) {
@@ -923,7 +923,7 @@ struct SteamGameSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .ideckTask(id: steam.downloads[appID]?.state) {
                 partial = steam.hasPartialDownload(appID)
-                let values = try? URL.documentsDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+                let values = try? URL.ideckDocumentsDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
                 freeSpace = values?.volumeAvailableCapacityForImportantUsage
             }
             .ideckConfirmationDialog("Cancel this download? Downloaded files are deleted.", isPresented: $confirmCancel,
@@ -1050,7 +1050,7 @@ struct SteamCloudSection: View {
     @State private var confirmDevice = false
 
     private static func when(_ seconds: UInt64) -> String {
-        seconds == 0 ? "unknown date" : Date(timeIntervalSince1970: TimeInterval(seconds)).formatted(date: .abbreviated, time: .shortened)
+        seconds == 0 ? "unknown date" : ideckAbbreviatedDate(Date(timeIntervalSince1970: TimeInterval(seconds)))
     }
     private static func size(_ bytes: UInt64) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(min(bytes, UInt64(Int64.max))), countStyle: .file)
@@ -1195,7 +1195,7 @@ struct SteamEntrySection: View {
                     Picker("Program", selection: Binding(get: { entry.steamProgram ?? "" }, set: { pick($0) })) {
                         if entry.steamProgram == nil { Text("Choose…").tag("") }
                         ForEach(pickerPrograms, id: \.self) { Text($0).tag($0) }
-                    }.pickerStyle(.navigationLink)
+                    }.ideckNavigationLinkPickerStyle()
                     if entry.steamProgramSource == "steam" {
                         if (entry.steamProgramArguments ?? "").isEmpty {
                             Text("From Steam's launch configuration for this game.").font(.caption).ideckForeground(.secondary)
@@ -1258,7 +1258,7 @@ struct SteamEntrySection: View {
         }
         .onAppear { dock.refresh(); games.refresh() }
         .ideckTask(id: download?.state) {
-            let values = try? URL.documentsDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            let values = try? URL.ideckDocumentsDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             freeSpace = values?.volumeAvailableCapacityForImportantUsage
         }
         .ideckTask(id: "\(entry.steamStart ?? "dock") \(installed?.installed == true) \(download == nil)") { await resolveProgram() }

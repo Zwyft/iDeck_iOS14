@@ -1949,8 +1949,8 @@ struct AmbientGlow: View {
             let f = movie.frame(at: reduceMotion ? 0 : t)
             ZStack {
                 plain
-                turned.mask { AmbientMovie.mask(f.turned) }
-                mirrored.mask { AmbientMovie.mask(f.mirrored) }
+                turned.ideckMask { AmbientMovie.mask(f.turned) }
+                mirrored.ideckMask { AmbientMovie.mask(f.mirrored) }
             }
             .compositingGroup()
             .hueRotation(.degrees(f.hue))
@@ -1958,8 +1958,8 @@ struct AmbientGlow: View {
             // light is brought down at the top (AmbientGlow.metal) so it does not glare.
             // ml1219: off on a light page, where a knee of 0 left every pixel as it was.
             .colorEffect(ShaderLibrary.ambientKnee(.float(0.3)), isEnabled: dark)
-            .mask { AmbientMovie.mask(f.light) }
-            .mask {
+            .ideckMask { AmbientMovie.mask(f.light) }
+            .ideckMask {
                 let turn = reduceMotion ? 0 : 1.2 * sin(t * 0.12 + Double(seed % 97))
                 ZStack {
                     AmbientRays(seed: seed, turn: turn).opacity(pressed ? 0 : 1)
@@ -2965,7 +2965,7 @@ struct LibraryView: View {
                             Text(entry.title).font(.headline).lineLimit(2); LibraryBadges(entry: entry).ideckForeground(.secondary)
                         }
                         Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).ideckForeground(.tertiary)
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).ideckForeground(.ideckTertiary)
                     }.padding(10).ideckBackground(Color.ideckUI(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
@@ -3528,7 +3528,7 @@ struct ControllerBindsPage: View {
                 IDeckLabeledContent("Vertical speed") {
                     HStack {
                         Slider(value: Binding(get: { mouseVertical ?? 1 }, set: { mouseVertical = abs($0 - 1) < 0.01 ? nil : $0 }), in: 0.25...1.5, step: 0.05)
-                        Text("\(Int(((mouseVertical ?? 1) * 100).rounded()))%").font(.caption.monospacedDigit()).ideckForeground(.secondary).frame(width: 44, alignment: .trailing)
+                        Text("\(Int(((mouseVertical ?? 1) * 100).rounded()))%").font(.caption.ideckMonospacedDigit()).ideckForeground(.secondary).frame(width: 44, alignment: .trailing)
                     }
                 }
                 Text("Relative to horizontal. Games scale the camera's pitch and yaw differently from a mouse; lower this if the view climbs faster than it turns.")
@@ -3699,7 +3699,7 @@ struct DockOfflineMark: View {
     static func explanation(_ mark: DockOffline.Mark) -> String {
         switch mark {
         case .ready(let saved):
-            return "Steam signed in online on this device on \(saved.formatted(date: .abbreviated, time: .omitted)) and can now sign this account in without a connection. With no internet, Madeira asks Steam to start the game offline; Steam checks its saved sign-in and its saved list of your licenses each time. Its offline sign-in expires after a while, so start a game online now and then. A game that needs its own servers still needs them."
+            return "Steam signed in online on this device on \(ideckAbbreviatedDay(saved)) and can now sign this account in without a connection. With no internet, Madeira asks Steam to start the game offline; Steam checks its saved sign-in and its saved list of your licenses each time. Its offline sign-in expires after a while, so start a game online now and then. A game that needs its own servers still needs them."
         case .needsFirstStart:
             return "Steam can sign this account in offline, but it prepares this game's program for your account the first time it starts, and that needs a connection. Start this game once while you are online."
         case .needsOnline:
@@ -4176,7 +4176,7 @@ struct LibraryHUD: View {
                                 Text(note).font(.caption).ideckForeground(.white.opacity(0.6)).multilineTextAlignment(.center).frame(maxWidth: 360)
                             }
                             Text("\(Int(date.timeIntervalSince(model.launchStartedAt)))s")
-                                .font(.caption.monospacedDigit()).ideckForeground(.white.opacity(0.4))
+                                .font(.caption.ideckMonospacedDigit()).ideckForeground(.white.opacity(0.4))
                         }
                     }
                 } else {
@@ -4184,7 +4184,7 @@ struct LibraryHUD: View {
                         VStack(spacing: 8) {
                             Text(model.launchSlow ? "Still starting…" : "Starting your game…").ideckForeground(.white.opacity(0.7))
                             Text("\(Int(date.timeIntervalSince(model.launchStartedAt)))s")
-                                .font(.caption.monospacedDigit()).ideckForeground(.white.opacity(0.4))
+                                .font(.caption.ideckMonospacedDigit()).ideckForeground(.white.opacity(0.4))
                         }
                     }
                 }
@@ -4418,7 +4418,7 @@ struct LibraryMetrics: View {
     private let ticks = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     var body: some View {
         Text(parts.joined(separator: "  ·  "))
-            .font(.caption.monospacedDigit().weight(.medium)).padding(.horizontal, 12).padding(.vertical, 8)
+            .font(.caption.ideckMonospacedDigit().weight(.medium)).padding(.horizontal, 12).padding(.vertical, 8)
             .ideckBackground(.black.opacity(0.8), in: Capsule()).ideckForeground(.white)
             .onAppear {
                 lastCount = madeira_get_present_count(); lastTime = Date(); UIDevice.current.isBatteryMonitoringEnabled = true
