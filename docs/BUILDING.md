@@ -41,8 +41,9 @@ own CMake caches: remove the cache folder to change the target. The
 `build/fex-ios` uses sccache when it is installed (`brew install sccache`),
 which caches every compiler run and makes a second build much faster. FEX's
 own `ENABLE_CCACHE` hook looks only for ccache, so the script switches that
-off and passes sccache as the compiler launcher. Both CI workflows install
-sccache, keep its cache between runs and print its statistics.
+off and passes sccache as the compiler launcher. Both CI workflows take
+sccache from its official prebuilt binary and check the published checksum,
+keep its cache between runs and print its statistics.
 
 `native-14` workflow (`.github/workflows/native-14.yml`) builds those two
 scripts at 14.4 and then checks that the guard refuses a 17.0 run. It runs
