@@ -228,7 +228,7 @@ actor SteamRuntimeInstaller {
             try Task.checkCancellation()
             await progress("Downloading Steam components (\(index + 1) of \(SteamRuntimeFiles.packages.count))…")
             let url = URL(string: SteamRuntimeFiles.origin + package.file)!
-            let (temporary, response) = try await session.download(from: url)
+            let (temporary, response) = try await session.ideckDownload(from: url)
             defer { try? fm.removeItem(at: temporary) }
             guard let http = response as? HTTPURLResponse, http.statusCode == 200,
                   http.url?.host == url.host, http.url?.scheme == "https",

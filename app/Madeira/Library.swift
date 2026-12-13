@@ -1707,7 +1707,7 @@ enum SteamCatalog {
         var url = URLComponents(string: "https://store.steampowered.com/api/storesearch/")!
         url.queryItems = [URLQueryItem(name: "term", value: text), URLQueryItem(name: "l", value: "english"), URLQueryItem(name: "cc", value: "US")]
         var request = URLRequest(url: url.url!); request.timeoutInterval = 15
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.shared.ideckData(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, data.count < 2_000_000 else {
             throw LibraryError.message("Steam search is unavailable. You can still edit the title and artwork manually.")
         }
@@ -2828,7 +2828,7 @@ struct LibraryView: View {
                     }.buttonStyle(.plain)
                         .animation(UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.4), value: liquidMetal.on)
                         .id(LibraryEntry.desktopID)
-                        .overlay(RoundedRectangle(cornerRadius: 22).stroke(focused == LibraryEntry.desktopID && controller.connected ? Color.cyan : .clear, lineWidth: 3))
+                        .overlay(RoundedRectangle(cornerRadius: 22).stroke(focused == LibraryEntry.desktopID && controller.connected ? Color.ideckCyan : .clear, lineWidth: 3))
                 }
                 // The library's sections, as in the fork: Steam (installed and downloading
                 // Steam games, then Not installed), then Other games, the games you added.

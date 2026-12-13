@@ -291,6 +291,8 @@
 		C110108C /* UICompat14.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200005 /* UICompat14.swift */; };
 		C1100004 /* UICompat14.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200005 /* UICompat14.swift */; };
 		C110108B /* SwiftUICompat14.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200004 /* SwiftUICompat14.swift */; };
+		C1100006 /* NetworkCompat.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200006 /* NetworkCompat.swift */; };
+		C110108D /* NetworkCompat.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200006 /* NetworkCompat.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -489,6 +491,7 @@
 		C1200003 /* GeometryCompat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Compat14/GeometryCompat.swift"; sourceTree = "<group>"; };
 		C1200005 /* UICompat14.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Compat14/UICompat14.swift"; sourceTree = "<group>"; };
 		C1200004 /* SwiftUICompat14.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Compat14/SwiftUICompat14.swift"; sourceTree = "<group>"; };
+		C1200006 /* NetworkCompat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Compat14/NetworkCompat.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -618,6 +621,7 @@
 				C1200003 /* GeometryCompat.swift */,
 				C1200005 /* UICompat14.swift */,
 				C1200004 /* SwiftUICompat14.swift */,
+				C1200006 /* NetworkCompat.swift */,
 				A2000245 /* TouchGamepad.swift */,
 				A2000246 /* TouchControlPresets.swift */,
 				A2000244 /* Winios/WiniosGamepad.c */,
@@ -908,6 +912,7 @@
 				C1100002 /* GeometryCompat.swift in Sources */,
 				C1100004 /* UICompat14.swift in Sources */,
 				C1100003 /* SwiftUICompat14.swift in Sources */,
+				C1100006 /* NetworkCompat.swift in Sources */,
 				A1000521 /* MadeiraDockView.swift in Sources */,
 				A1000650 /* DockStartScreen.swift in Sources */,
 				A1000530 /* Onboarding.swift in Sources */,
@@ -1372,6 +1377,7 @@
 				C1101089,
 				C110108A,
 				C110108C,
+				C110108D,
 				C110108B,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

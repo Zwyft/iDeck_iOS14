@@ -447,7 +447,7 @@ enum SteamCloudTransfer {
         }
         var request = URLRequest(url: url)
         for header in info.headers { request.setValue(header.value, forHTTPHeaderField: header.name) }
-        let (body, response) = try await http.data(for: request)
+        let (body, response) = try await http.ideckData(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             throw SteamFileError.invalid("Steam Cloud download failed (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)).")
         }

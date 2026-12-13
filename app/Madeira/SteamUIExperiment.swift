@@ -1151,7 +1151,7 @@ struct IDeckLauncher: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     HStack(spacing: 14) {
-                        Image(systemName: "gamecontroller.fill").font(.largeTitle).ideckForeground(.cyan)
+                        Image(systemName: "gamecontroller.fill").font(.largeTitle).ideckForeground(.ideckCyan)
                         VStack(alignment: .leading, spacing: 4) {
                             Text("iDeck").font(.largeTitle.bold())
                             Text("Your Steam library. On your iPhone.").ideckForeground(.secondary)
@@ -1256,7 +1256,7 @@ struct IDeckHUD: View {
                                             if index==1 { Image(systemName:controls.visible ? "checkmark.circle.fill":"circle") }
                                             if index==5 { Image(systemName:state.autoStart ? "checkmark.circle.fill":"circle") }
                                         }.frame(maxWidth:.infinity,alignment:.leading).padding(9)
-                                            .background(selection==index ? Color.cyan.opacity(0.18):Color.clear,in:RoundedRectangle(cornerRadius:8))
+                                            .ideckBackground(selection==index ? Color.ideckCyan.opacity(0.18):Color.clear,in:RoundedRectangle(cornerRadius:8))
                                     }.id(index).disabled((3...4).contains(index) && (!state.controlReady || state.controlBusy))
                                 }
                                 if !state.controlReady { Text("Connecting Steam controls…").font(.caption) }

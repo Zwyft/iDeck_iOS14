@@ -427,7 +427,7 @@ actor Steam64Installer {
                 if try Steam64IO.regular(cached, bytes: p.bytes) && Steam64IO.hash(cached) == p.sha256 { continue }
                 var request = URLRequest(url: URL(string: catalog.origin + p.file)!); request.httpMethod = "HEAD"
                 let delegate = Steam64DownloadDelegate(limit: p.bytes, progress: { _ in })
-                let (_, response) = try await session.data(for: request, delegate: delegate)
+                let (_, response) = try await session.ideckData(for: request, delegate: delegate)
                 guard let http = response as? HTTPURLResponse, http.statusCode == 200, Steam64DownloadDelegate.authorized(http.url) else { throw Steam64InstallError.source((response as? HTTPURLResponse)?.statusCode ?? 0) }
                 if let length = http.value(forHTTPHeaderField: "Content-Length"), Int64(length) != p.bytes { throw Steam64InstallError.integrity }
             }
@@ -442,7 +442,7 @@ actor Steam64Installer {
                     let delegate = Steam64DownloadDelegate(limit: p.bytes) { bytes in
                         Task { await progress(.init(phase: phase, bytes: prior + bytes, total: total)) }
                     }
-                    let (temporary, response) = try await session.download(from: URL(string: catalog.origin + p.file)!, delegate: delegate)
+                    let (temporary, response) = try await session.ideckDownload(from: URL(string: catalog.origin + p.file)!, delegate: delegate)
                     defer { try? fm.removeItem(at: temporary) }
                     guard let http = response as? HTTPURLResponse, http.statusCode == 200, Steam64DownloadDelegate.authorized(http.url) else { throw Steam64InstallError.source((response as? HTTPURLResponse)?.statusCode ?? 0) }
                     guard try Steam64IO.regular(temporary, bytes: p.bytes) else { throw Steam64InstallError.integrity }

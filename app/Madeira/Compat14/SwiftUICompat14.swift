@@ -9,6 +9,17 @@
 
 import SwiftUI
 
+extension Color {
+    /// `.cyan` arrived in iOS 15; this is the same colour under one name.
+    static var ideckCyan: Color {
+#if IDECK_IOS14
+        Color(red: 0, green: 1, blue: 1)
+#else
+        .cyan
+#endif
+    }
+}
+
 extension View {
     /// `foregroundStyle(_:)` (iOS 15) for a solid colour.
     func ideckForeground(_ color: Color) -> some View {

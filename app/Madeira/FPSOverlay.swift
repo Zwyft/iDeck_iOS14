@@ -263,11 +263,11 @@ struct FPSOverlay: View {
     @State private var captureFlash = false
     private var capturePill: some View {
         Text("CAP")
-            .foregroundColor(captureFlash ? .black : .cyan)
+            .foregroundColor(captureFlash ? .black : .ideckCyan)
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
-            .background(captureFlash ? Color.cyan : Color.clear)
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.cyan, lineWidth: 1))
+            .background(captureFlash ? Color.ideckCyan : Color.clear)
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.ideckCyan, lineWidth: 1))
             .onTapGesture {
                 madeira_capture_request(1)
                 captureFlash = true
@@ -331,7 +331,7 @@ struct FPSOverlay: View {
 
     private var pillColor: Color {
         switch vsyncMode {
-        case 1: return .cyan
+        case 1: return .ideckCyan
         case 3, 4: return .indigo
         case 0: return .pink
         default: return .orange
