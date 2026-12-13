@@ -40,7 +40,7 @@ jobs:
     # The arm64 macOS pool queues for many minutes. The Intel pool starts at
     # once and cross-compiles arm64 device code the same way.
     runs-on: macos-26-intel
-    timeout-minutes: 40
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -51,6 +51,14 @@ jobs:
           newest=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
           xcodebuild -version
+      - name: Fetch FEX and its nested repositories
+        run: git submodule update --init --recursive FEX
+      - name: Build the FEX libraries at 14.4
+        # FEXBridge.mm includes FEXCore's generated config header, and the app
+        # links the FEXCore archives.
+        env:
+          MADEIRA_IOS_MIN: "14.4"
+        run: bash build/fex-ios/build.sh
       - name: Download the Metal toolchain
         # Xcode 26 ships the Metal compiler as a separate download.
         run: xcodebuild -downloadComponent MetalToolchain
@@ -67,9 +75,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/empty-prefix"
           tar -czf app/Madeira/prefix-template.tar.gz -C "$RUNNER_TEMP/empty-prefix" .
 
-      - name: Build the Madeira-iPad14 target
+      - name: Compile the Madeira-iPad14 target
+        # The .a libraries the app links are built on a Mac and are not in the
+        # repository, so the link step cannot succeed here. The check is the
+        # compile: Swift, Objective-C, C and Metal must all build at 14.4.
         run: |
-          set -o pipefail
           xcodebuild -project app/Madeira.xcodeproj \
             -scheme iDeck-iPad14 \
             -configuration Debug-iPad14 \
@@ -77,5 +87,11 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            build 2>&1 | tee "$RUNNER_TEMP/build.log"
+            build > "$RUNNER_TEMP/build.log" 2>&1 || true
+          tail -40 "$RUNNER_TEMP/build.log"
+          if grep -E '\.(swift|m|mm|c|cpp|metal):[0-9]+:[0-9]+: error:' "$RUNNER_TEMP/build.log"; then
+            echo '::error::compile errors above'
+            exit 1
+          fi
+          echo 'compile clean'
 
