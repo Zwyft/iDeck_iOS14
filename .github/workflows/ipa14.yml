@@ -10,13 +10,13 @@ name: iPadOS 14 IPA
 #   native - every other archive, plus the Wine unix libs
 #   app    - the Xcode link, then tools/package-ipa.py
 on:
+  # On demand, or when this file changes. A push to app/Madeira or build also
+  # starts "iPadOS 14 target", and running both would build the same commit
+  # twice; this one takes hours, so the user starts it when they want an IPA.
   workflow_dispatch:
   push:
     paths:
       - .github/workflows/ipa14.yml
-      - build/**
-      - app/Madeira/**
-      - tools/package-ipa.py
 permissions:
   contents: read
 concurrency:

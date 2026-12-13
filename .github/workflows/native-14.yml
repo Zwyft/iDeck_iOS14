@@ -6,11 +6,11 @@ name: Native scripts at iPadOS 14.4
 # group, so a push that rebuilds the app cannot cancel it: the FEX build runs
 # for a long time.
 on:
+  # On demand, or when this file changes. Its two builds also run inside
+  # "iPadOS 14 IPA", so a push no longer starts them twice.
   workflow_dispatch:
   push:
     paths:
-      - build/fex-ios/**
-      - build/freetype-ios/**
       - .github/workflows/native-14.yml
 
 permissions:
