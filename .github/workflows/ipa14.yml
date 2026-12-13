@@ -169,15 +169,16 @@ jobs:
           # There is no `tools` target in this tree: a directory with that name
           # exists, so `make tools` says "Nothing to be done" and exits 0 with
           # no tools built. __tooldeps__ is the target makedep generates for
-          # tools/*/all, and it is what builds widl and wrc.
-          timeout 1800 make -j"$(sysctl -n hw.ncpu)" __tooldeps__
+          # tools/*/all, and it is what builds widl and wrc. macOS has no
+          # timeout(1), so the job's timeout-minutes is the only limit.
+          make -j"$(sysctl -n hw.ncpu)" __tooldeps__
           headers="include/dwrite.h include/mfobjects.h include/dwrite_3.h"
           # Every .idl under include/ gets this rule (makedep sets
           # FLAG_IDL_HEADER on it), so ask make before building. A missing rule
           # must stop the job here, never start a full Wine build instead.
           make -n $headers > /dev/null \
             || { echo "::error::the arm64ec tree has no widl header targets"; exit 1; }
-          timeout 1800 make -j"$(sysctl -n hw.ncpu)" $headers
+          make -j"$(sysctl -n hw.ncpu)" $headers
           ls -l $headers
       - name: Check the tree carries the widl headers
         run: |
@@ -269,7 +270,6 @@ jobs:
       - name: Install the build tools that are missing
         # The runner image already carries cmake, ninja, pkg-config, autoconf
         # and flex. Two things need care:
-        #  - each install has a time limit, so a source build cannot stall;
         #  - Homebrew's bison is keg-only: it never lands in /usr/bin, so its
         #    own bin directory must go on PATH or the 2.3 that macOS ships wins
         #    and Wine's configure stops with "bison is recent enough... no".
@@ -282,7 +282,7 @@ jobs:
           command -v flex >/dev/null || need+=(flex)
           echo "to install: ${need[*]:-nothing}"
           for formula in ${need[@]+${need[@]}}; do
-            timeout 900 brew install "$formula" || echo "::warning::brew install $formula did not finish in 15 minutes"
+            brew install "$formula" || echo "::warning::brew install $formula failed"
           done
           if ! bison --version 2>/dev/null | head -1 | grep -qE ' (3|[4-9]|[1-9][0-9])\.'; then
             # Homebrew has no bottle for this runner and builds bison from
@@ -351,7 +351,7 @@ jobs:
           if [ -f .build-complete ]; then
             echo "the host Wine tree was restored from the cache"
           else
-            timeout 2400 make -j"$(sysctl -n hw.ncpu)" || echo "::warning::Wine host make did not finish; headers may be missing"
+            make -j"$(sysctl -n hw.ncpu)" || echo "::warning::Wine host make did not finish; headers may be missing"
             [ -x wine ] && touch .build-complete
           fi
           ls wine tools/winebuild/winebuild
@@ -376,7 +376,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/wineboot"
           export WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml,winemenubuilder.exe="
           "$WINE_BIN" --version || echo "::warning::the host Wine did not answer --version"
-          timeout 1200 env WINE="$WINE_BIN" WINEBOOT="$RUNNER_TEMP/wineboot" \
+          env WINE="$WINE_BIN" WINEBOOT="$RUNNER_TEMP/wineboot" \
             bash tools/build-prefix-snapshot.sh
           tar -tzf app/Madeira/prefix-template.tar.gz | grep -qE '(^|/)system\.reg$' \
             || { echo "::error::the prefix snapshot has no system.reg"; exit 1; }
@@ -511,7 +511,7 @@ jobs:
         if: env.FARM_COMPLETE != '1'
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin:$PATH"
-          timeout 3000 bash build/wine-pe/build-ntdll.sh
+          bash build/wine-pe/build-ntdll.sh
           ls -l app/Madeira/arm64ec-windows/ntdll.dll
       - name: Build the ARM64EC PE DLL farm
         # The list is STEAM_MODULES at the top of this job.
@@ -519,7 +519,7 @@ jobs:
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin:$PATH"
           # shellcheck disable=SC2086 # the list is split on purpose
-          timeout 5400 bash build/wine-pe/build-modules.sh $STEAM_MODULES
+          bash build/wine-pe/build-modules.sh $STEAM_MODULES
           ls app/Madeira/arm64ec-windows/*.dll | wc -l
           for dll in ntdll.dll kernel32.dll; do
             [ -s "app/Madeira/arm64ec-windows/$dll" ] || { echo "::error::$dll was not built"; exit 1; }
@@ -628,7 +628,7 @@ jobs:
         # tools/fetch-vcruntime.md: these DLLs are Microsoft's, so they are not
         # in the repository. Extract them from the official redistributable.
         run: |
-          timeout 900 brew install sevenzip || echo "::warning::brew install sevenzip did not finish"
+          brew install sevenzip || echo "::warning::brew install sevenzip failed"
           mkdir -p app/Madeira/x86_64-vcruntime
           curl -sSLo "$RUNNER_TEMP/vc_redist.x64.exe" https://aka.ms/vs/17/release/vc_redist.x64.exe
           7zz x -y -o"$RUNNER_TEMP/vcr" "$RUNNER_TEMP/vc_redist.x64.exe" > /dev/null
