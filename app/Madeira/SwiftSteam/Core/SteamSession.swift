@@ -15,15 +15,15 @@ import Combine
 /// Manages the authenticated Steam session: login, heartbeat, reconnection, message routing.
 #if IDECK_IOS14
 /// The 14 build has no Observation framework (iOS 17), so the session is an
-/// ObservableObject. `SteamOwnedLibrary` owns it and copies out what the views
-/// show, so only those properties need `@Published`.
+/// ObservableObject (see the extension at the end of this file).
+/// `SteamOwnedLibrary` owns it and copies out what the views show, so only
+/// those properties need `@Published`.
 @MainActor
-final class SteamSession: ObservableObject {
 #else
 @Observable
 @MainActor
-class SteamSession {
 #endif
+final class SteamSession {
     // MARK: - Published State
 
 #if IDECK_IOS14
@@ -881,3 +881,9 @@ extension Data {
         return outputBuffer
     }
 }
+
+#if IDECK_IOS14
+/// The 14 build has no Observation framework: Combine delivers the session's
+/// `@Published` state to `SteamOwnedLibrary`, which is the only observer.
+extension SteamSession: ObservableObject {}
+#endif
