@@ -26,6 +26,11 @@ env:
   MADEIRA_IOS_MIN: "14.4"
   SCCACHE_CACHE_SIZE: 5G
   LLVM_COMMIT: 8dfdcc7b7
+  # Homebrew has no bottles for this runner's macOS version and builds from
+  # source, which is what stalled the first run.
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
 
 jobs:
   llvm:
@@ -111,11 +116,25 @@ jobs:
         run: |
           git submodule update --init --recursive FEX wine dxmt
           git submodule status
-      - name: Install the build tools
-        # bison and flex for Wine's widl, cmake/ninja/meson for the rest,
-        # gettext and pkg-config for the autotools configure scripts.
+      - name: Install the build tools that are missing
+        # The runner image already carries cmake, ninja, pkg-config, autoconf
+        # and a bison 3. Only a missing one is installed, each with a time
+        # limit, so a source build cannot stall the job.
         run: |
-          brew install cmake ninja meson bison flex pkg-config gettext autoconf automake libtool
+          need=()
+          command -v cmake >/dev/null || need+=(cmake)
+          command -v ninja >/dev/null || need+=(ninja)
+          command -v pkg-config >/dev/null || need+=(pkg-config)
+          command -v autoconf >/dev/null || need+=(autoconf)
+          if ! bison --version 2>/dev/null | head -1 | grep -qE ' (3|[4-9]|[1-9][0-9])\.'; then need+=(bison); fi
+          echo "to install: ${need[*]:-nothing}"
+          for formula in ${need[@]+${need[@]}}; do
+            timeout 900 brew install "$formula" || echo "::warning::brew install $formula did not finish in 15 minutes"
+          done
+          cmake --version | head -1
+          ninja --version
+          pkg-config --version
+          bison --version | head -1
       - name: Install the pinned llvm-mingw toolchain
         # Wine's arm64ec configure needs its bare-metal clang and strip.
         run: |
@@ -153,7 +172,7 @@ jobs:
           if [ ! -f config.status ]; then
             ../configure --without-x --disable-tests --enable-winegstreamer
           fi
-          make -j"$(sysctl -n hw.ncpu)" || echo "::warning::Wine host make did not finish; headers may be missing"
+          timeout 2400 make -j"$(sysctl -n hw.ncpu)" || echo "::warning::Wine host make did not finish; headers may be missing"
       - name: Configure Wine for arm64ec
         # dwrite_freetype_ios.c includes dwrite.h/dwrite_3.h from this tree.
         run: |
@@ -163,7 +182,7 @@ jobs:
           if [ ! -f config.status ]; then
             ../configure --enable-archs=arm64ec --without-x --disable-tests --enable-winegstreamer
           fi
-          make -j"$(sysctl -n hw.ncpu)" || echo "::warning::Wine arm64ec make did not finish; headers may be missing"
+          timeout 2400 make -j"$(sysctl -n hw.ncpu)" || echo "::warning::Wine arm64ec make did not finish; headers may be missing"
           ls include/dwrite.h include/mfobjects.h 2>/dev/null || echo "::warning::widl headers absent"
       - name: Build the Wine unix libraries at 14.4
         run: |
@@ -284,7 +303,7 @@ jobs:
         # tools/fetch-vcruntime.md: these DLLs are Microsoft's, so they are not
         # in the repository. Extract them from the official redistributable.
         run: |
-          brew install sevenzip
+          timeout 900 brew install sevenzip || echo "::warning::brew install sevenzip did not finish"
           mkdir -p app/Madeira/x86_64-vcruntime
           curl -sSLo "$RUNNER_TEMP/vc_redist.x64.exe" https://aka.ms/vs/17/release/vc_redist.x64.exe
           7zz x -y -o"$RUNNER_TEMP/vcr" "$RUNNER_TEMP/vc_redist.x64.exe" > /dev/null
