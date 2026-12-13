@@ -156,7 +156,7 @@ jobs:
             export PATH="$RUNNER_TEMP/bison/bin:$PATH"
           fi
           bison --version | head -1
-      - name: Build the arm64ec headers and tools
+      - name: Build the arm64ec tools and the widl headers
         # dwrite_freetype_ios.c needs widl's generated headers. Building the
         # whole tree here would only duplicate what the farm job compiles.
         run: |
@@ -166,12 +166,19 @@ jobs:
           if [ ! -f config.status ]; then
             ../configure --enable-archs=arm64ec --without-x --disable-tests --enable-winegstreamer
           fi
-          timeout 1800 make -j"$(sysctl -n hw.ncpu)" tools || echo "::warning::make tools did not finish"
-          timeout 1800 make -j"$(sysctl -n hw.ncpu)" \
-            include/dwrite.h include/mfobjects.h include/dwrite_3.h \
-            || timeout 3000 make -j"$(sysctl -n hw.ncpu)" \
-            || echo "::warning::Wine arm64ec make did not finish"
-          ls include/dwrite.h include/mfobjects.h
+          # There is no `tools` target in this tree: a directory with that name
+          # exists, so `make tools` says "Nothing to be done" and exits 0 with
+          # no tools built. __tooldeps__ is the target makedep generates for
+          # tools/*/all, and it is what builds widl and wrc.
+          timeout 1800 make -j"$(sysctl -n hw.ncpu)" __tooldeps__
+          headers="include/dwrite.h include/mfobjects.h include/dwrite_3.h"
+          # Every .idl under include/ gets this rule (makedep sets
+          # FLAG_IDL_HEADER on it), so ask make before building. A missing rule
+          # must stop the job here, never start a full Wine build instead.
+          make -n $headers > /dev/null \
+            || { echo "::error::the arm64ec tree has no widl header targets"; exit 1; }
+          timeout 1800 make -j"$(sysctl -n hw.ncpu)" $headers
+          ls -l $headers
       - name: Check the tree carries the widl headers
         run: |
           for h in dwrite.h mfobjects.h; do
