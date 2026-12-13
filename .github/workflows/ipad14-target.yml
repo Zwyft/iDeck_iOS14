@@ -51,6 +51,10 @@ jobs:
           newest=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
           xcodebuild -version
+      - name: Download the Metal toolchain
+        # Xcode 26 ships the Metal compiler as a separate download.
+        run: xcodebuild -downloadComponent MetalToolchain
+
       - name: Create the untracked bundle resources
         # Microsoft's x64 VC++ runtime and the Wine prefix snapshot are not in
         # the repository. This job compiles, so empty stand-ins are enough.
