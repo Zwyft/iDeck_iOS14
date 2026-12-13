@@ -37,7 +37,9 @@ jobs:
         run: python3 tools/check-ipad14-target.py
 
   build:
-    runs-on: macos-26
+    # The arm64 macOS pool queues for many minutes. The Intel pool starts at
+    # once and cross-compiles arm64 device code the same way.
+    runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -51,19 +53,21 @@ jobs:
           xcodebuild -version
       - name: Build the Madeira-iPad14 target
         run: |
+          set -o pipefail
           xcodebuild -project app/Madeira.xcodeproj \
-            -target Madeira-iPad14 \
+            -scheme iDeck-iPad14 \
             -configuration Debug-iPad14 \
-            -sdk iphonesimulator \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            CODE_SIGNING_ALLOWED=NO \
-            build
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build 2>&1 | tee "$RUNNER_TEMP/build.log"
 
   # Prove the MADEIRA_IOS_MIN switch on the two short native scripts: build them
   # for iPadOS 14.4, read the target back out of each CMake cache, then check
   # that a run for another target stops on the cache guard.
   native-14:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
