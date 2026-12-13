@@ -46,10 +46,10 @@ jobs:
         # GitHub keeps one repository's caches in a fixed space (10 GiB by
         # default) and deletes the least recently used cache when it overflows,
         # so the job that restored it starts cold. This prints the live total.
-        # Budget with every cache filled: llvm 4.3 GiB (measured), wine-macos
-        # about 3, wine-arm64ec about 3, native libraries about 0.6, farm about
-        # 0.3, sccache 0.1 -- close to the limit, which is why the native cache
-        # holds only the linked archives and not the build trees.
+        # Budget with every cache filled: llvm about 3 GiB (4.3 before the
+        # source clone is dropped), wine-macos under 1 (object files pruned),
+        # arm64ec headers and tools 0.2, native libraries 0.6, farm 0.3,
+        # sccache 0.1 -- about 5 GiB, so the 10 GiB limit has room.
         continue-on-error: true
         run: |
           curl -s -H "Authorization: Bearer ${{ github.token }}" \
@@ -79,6 +79,13 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         # Hours on this runner. The cache makes the next run start here.
         run: bash build/llvm-ios/build.sh
+      - name: Keep the LLVM cache small
+        # The source clone costs about a minute to fetch and a gigabyte in the
+        # cache; the two build trees are the part worth keeping. The cache saves
+        # after the last step, so the source must go here.
+        run: |
+          du -sh toolchains/llvm-project toolchains/llvm-host-build toolchains/llvm-ios-build
+          rm -rf toolchains/llvm-project
       - name: Check the LLVM libraries say 14.4
         run: |
           have=$(sed -n 's/^LLVM_HOST_TRIPLE:[A-Z]*=//p' toolchains/llvm-ios-build/CMakeCache.txt)
@@ -113,10 +120,14 @@ jobs:
           git submodule status --cached | sed 's/^[-+ U]//' | awk '{print $1, $2}' | sort > submodule-shas.txt
           git submodule status --cached wine | sed 's/^[-+ U]//' | awk '{print $1}' > wine-sha.txt
           cat submodule-shas.txt
-      - name: Restore the arm64ec Wine tree
+      - name: Restore the arm64ec headers and tools
+        # Only these two directories are cached: the modules job rebuilds its
+        # objects in the same tree, and a whole tree would be about 3 GiB.
         uses: actions/cache@v4
         with:
-          path: wine/build-arm64ec
+          path: |
+            wine/build-arm64ec/include
+            wine/build-arm64ec/tools
           key: wine-arm64ec-${{ hashFiles('wine-sha.txt') }}
       - name: Install the pinned llvm-mingw toolchain
         run: |
@@ -145,7 +156,9 @@ jobs:
             export PATH="$RUNNER_TEMP/bison/bin:$PATH"
           fi
           bison --version | head -1
-      - name: Build the arm64ec Wine tree
+      - name: Build the arm64ec headers and tools
+        # dwrite_freetype_ios.c needs widl's generated headers. Building the
+        # whole tree here would only duplicate what the farm job compiles.
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin:$PATH"
           mkdir -p wine/build-arm64ec
@@ -153,7 +166,11 @@ jobs:
           if [ ! -f config.status ]; then
             ../configure --enable-archs=arm64ec --without-x --disable-tests --enable-winegstreamer
           fi
-          timeout 3000 make -j"$(sysctl -n hw.ncpu)" || echo "::warning::Wine arm64ec make did not finish"
+          timeout 1800 make -j"$(sysctl -n hw.ncpu)" tools || echo "::warning::make tools did not finish"
+          timeout 1800 make -j"$(sysctl -n hw.ncpu)" \
+            include/dwrite.h include/mfobjects.h include/dwrite_3.h \
+            || timeout 3000 make -j"$(sysctl -n hw.ncpu)" \
+            || echo "::warning::Wine arm64ec make did not finish"
           ls include/dwrite.h include/mfobjects.h
       - name: Check the tree carries the widl headers
         run: |
@@ -234,11 +251,13 @@ jobs:
           path: wine/build-macos
           key: wine-macos-${{ hashFiles('submodule-shas.txt', 'build/ntdll-unix/**', 'build/wineserver/**', 'build/win32u-unix/**') }}
       - name: Restore the arm64ec Wine tree
-        # The winepe job builds this tree once. This job only reads dwrite.h
-        # and mfobjects.h from it, so it must not build it again.
+        # The winepe job builds the headers once. This job only reads dwrite.h
+        # and mfobjects.h from them, so it must not build the tree again.
         uses: actions/cache@v4
         with:
-          path: wine/build-arm64ec
+          path: |
+            wine/build-arm64ec/include
+            wine/build-arm64ec/tools
           key: wine-arm64ec-${{ hashFiles('wine-sha.txt') }}
       - name: Install the build tools that are missing
         # The runner image already carries cmake, ninja, pkg-config, autoconf
@@ -320,7 +339,15 @@ jobs:
           if [ ! -f config.status ]; then
             ../configure --enable-archs=x86_64 --without-x --disable-tests --enable-winegstreamer
           fi
-          timeout 2400 make -j"$(sysctl -n hw.ncpu)" || echo "::warning::Wine host make did not finish; headers may be missing"
+          # The cache keeps the binaries and headers but not the object files,
+          # so this marker says when the tree is complete.
+          if [ -f .build-complete ]; then
+            echo "the host Wine tree was restored from the cache"
+          else
+            timeout 2400 make -j"$(sysctl -n hw.ncpu)" || echo "::warning::Wine host make did not finish; headers may be missing"
+            [ -x wine ] && touch .build-complete
+          fi
+          ls wine tools/winebuild/winebuild
       - name: Check the arm64ec Wine headers
         # dwrite_freetype_ios.c includes dwrite.h/dwrite_3.h from this tree.
         run: |
@@ -347,6 +374,13 @@ jobs:
           tar -tzf app/Madeira/prefix-template.tar.gz | grep -qE '(^|/)system\.reg$' \
             || { echo "::error::the prefix snapshot has no system.reg"; exit 1; }
           ls -lh app/Madeira/prefix-template.tar.gz
+      - name: Keep the Wine cache small
+        # The object files are most of the tree's size and make does not need
+        # them again unless the Wine source changes, which changes the key.
+        run: |
+          du -sh wine/build-macos
+          find wine/build-macos -name '*.o' -delete
+          du -sh wine/build-macos
       - name: Show sccache statistics
         run: sccache --show-stats || true
       - name: Check every archive the app links exists
@@ -385,6 +419,19 @@ jobs:
     needs: winepe
     runs-on: macos-26-intel
     timeout-minutes: 330
+    env:
+      # Only what the Steam client imports while it boots: the base Win32 set,
+      # the CEF/D3D11 chain (d3dx11_43 with its VC++ 110 pair) and the few
+      # support modules CEF loads. The game extras the default list adds (old
+      # VC++ runtimes, D3DX9 and D3DX10, XAudio2/X3DAudio/XAPOFX, d2d1,
+      # wmvcore, winegstreamer, netprofm, avifil32, msvfw32) are not built.
+      STEAM_MODULES: >-
+        advapi32 bcrypt cfgmgr32 combase comctl32 comdlg32 crypt32 cryptsp
+        d3dcompiler_43 d3dcompiler_46 d3dcompiler_47 d3d9 d3dx11_43 dbghelp dnsapi dwmapi
+        dwrite gdi32 iphlpapi kernel32 kernelbase mpr msacm32 msctf msvcp110 msvcr110
+        msvcrt netapi32 nsi ole32 oleaut32 propsys psapi rpcrt4 secur32 setupapi shcore
+        shell32 shlwapi sspicli ucrtbase urlmon user32 userenv uxtheme version win32u
+        winhttp wininet winmm wldap32 ws2_32
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -397,11 +444,14 @@ jobs:
           git submodule status --cached | sed 's/^[-+ U]//' | awk '{print $1, $2}' | sort > submodule-shas.txt
           git submodule status --cached wine | sed 's/^[-+ U]//' | awk '{print $1}' > wine-sha.txt
           cat submodule-shas.txt
-      - name: Restore the arm64ec Wine tree
-        # Built once by the winepe job; this job only adds the farm on top.
+      - name: Restore the arm64ec headers and tools
+        # Built once by the winepe job. The objects are not cached, so a miss
+        # here means this job compiles the modules it needs.
         uses: actions/cache@v4
         with:
-          path: wine/build-arm64ec
+          path: |
+            wine/build-arm64ec/include
+            wine/build-arm64ec/tools
           key: wine-arm64ec-${{ hashFiles('wine-sha.txt') }}
       - name: Restore the farm
         # A retry then skips every module it already built.
@@ -437,29 +487,32 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/toolchains"
           tar -xJf "$name.tar.xz" -C "$GITHUB_WORKSPACE/toolchains"
           ls "$GITHUB_WORKSPACE/toolchains/$name/bin" | head -3
+      - name: Check whether the farm is already complete
+        # A restored farm makes every build step below unnecessary.
+        run: |
+          complete=1
+          [ -s app/Madeira/arm64ec-windows/ntdll.dll ] || complete=0
+          for m in $STEAM_MODULES; do
+            f=$(sed -n 's/^MODULE[[:space:]]*=[[:space:]]*//p' "wine/dlls/$m/Makefile.in")
+            [ -s "app/Madeira/arm64ec-windows/$f" ] || { complete=0; echo "missing $f"; }
+          done
+          echo "farm complete: $complete"
+          echo "FARM_COMPLETE=$complete" >> "$GITHUB_ENV"
       - name: Build the ARM64EC PE ntdll
         # The repository carries no ntdll.dll for the farm. The script pads the
         # image and writes it into app/Madeira/arm64ec-windows.
+        if: env.FARM_COMPLETE != '1'
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin:$PATH"
           timeout 3000 bash build/wine-pe/build-ntdll.sh
           ls -l app/Madeira/arm64ec-windows/ntdll.dll
       - name: Build the ARM64EC PE DLL farm
-        # Only what the Steam client imports while it boots: the base Win32
-        # set, the CEF/D3D11 chain (d3dx11_43 with its VC++ 110 pair) and the
-        # few support modules CEF loads. The game extras the default list adds
-        # (old VC++ runtimes, D3DX9 and D3DX10, XAudio2/X3DAudio/XAPOFX, d2d1,
-        # wmvcore, winegstreamer, netprofm, avifil32, msvfw32) are not built.
+        # The list is STEAM_MODULES at the top of this job.
+        if: env.FARM_COMPLETE != '1'
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin:$PATH"
-          steam_modules="advapi32 bcrypt cfgmgr32 combase comctl32 comdlg32 crypt32 cryptsp
-            d3dcompiler_43 d3dcompiler_46 d3dcompiler_47 d3d9 d3dx11_43 dbghelp dnsapi dwmapi
-            dwrite gdi32 iphlpapi kernel32 kernelbase mpr msacm32 msctf msvcp110 msvcr110
-            msvcrt netapi32 nsi ole32 oleaut32 propsys psapi rpcrt4 secur32 setupapi shcore
-            shell32 shlwapi sspicli ucrtbase urlmon user32 userenv uxtheme version win32u
-            winhttp wininet winmm wldap32 ws2_32"
           # shellcheck disable=SC2086 # the list is split on purpose
-          timeout 5400 bash build/wine-pe/build-modules.sh $steam_modules
+          timeout 5400 bash build/wine-pe/build-modules.sh $STEAM_MODULES
           ls app/Madeira/arm64ec-windows/*.dll | wc -l
           for dll in ntdll.dll kernel32.dll; do
             [ -s "app/Madeira/arm64ec-windows/$dll" ] || { echo "::error::$dll was not built"; exit 1; }
