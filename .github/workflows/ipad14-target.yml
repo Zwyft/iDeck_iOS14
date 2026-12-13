@@ -53,7 +53,9 @@ jobs:
           cd "$RUNNER_TEMP"
           curl -sSLo "$name.tar.gz" "$base/$name.tar.gz"
           curl -sSLo "$name.tar.gz.sha256" "$base/$name.tar.gz.sha256"
-          shasum -a 256 -c "$name.tar.gz.sha256"
+          expected=$(awk '{print $1}' "$name.tar.gz.sha256")
+          actual=$(shasum -a 256 "$name.tar.gz" | awk '{print $1}')
+          [ "$expected" = "$actual" ] || { echo "::error::sccache checksum mismatch"; exit 1; }
           tar xzf "$name.tar.gz"
           mkdir -p "$RUNNER_TEMP/bin"
           cp "$name/sccache" "$RUNNER_TEMP/bin/"
