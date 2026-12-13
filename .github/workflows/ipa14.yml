@@ -1,0 +1,305 @@
+name: iPadOS 14 IPA
+
+# Builds the whole native chain at 14.4, links Madeira-iPad14 and uploads an
+# unsigned IPA that a Mac (or Sideloadly) can re-sign and install.
+#
+# The app links static archives that a Mac builds from the submodules; none of
+# them are in the repository. Three jobs keep each step under GitHub's six-hour
+# job limit:
+#   llvm   - LLVM for iOS (hours), cached between runs
+#   native - every other archive, plus the Wine unix libs
+#   app    - the Xcode link, then tools/package-ipa.py
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/ipa14.yml
+      - build/**
+      - app/Madeira/**
+      - tools/package-ipa.py
+permissions:
+  contents: read
+concurrency:
+  group: ipa14-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  MADEIRA_IOS_MIN: "14.4"
+  SCCACHE_CACHE_SIZE: 5G
+  LLVM_COMMIT: 8dfdcc7b7
+
+jobs:
+  llvm:
+    runs-on: macos-26-intel
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Use the newest Xcode
+        run: |
+          newest=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
+          xcodebuild -version
+      - name: Restore the LLVM build trees
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            toolchains/llvm-project
+            toolchains/llvm-host-build
+            toolchains/llvm-ios-build
+          key: llvm-ios-${{ env.LLVM_COMMIT }}-${{ env.MADEIRA_IOS_MIN }}-v1
+      - name: Build LLVM for iOS at 14.4
+        if: steps.cache.outputs.cache-hit != 'true'
+        # Hours on this runner. The cache makes the next run start here.
+        run: bash build/llvm-ios/build.sh
+      - name: Check the LLVM libraries say 14.4
+        run: |
+          have=$(sed -n 's/^LLVM_HOST_TRIPLE:[A-Z]*=//p' toolchains/llvm-ios-build/CMakeCache.txt)
+          echo "LLVM_HOST_TRIPLE=$have"
+          [ "$have" = "arm64-apple-ios14.4" ] || { echo "::error::LLVM is not built for 14.4"; exit 1; }
+          ls toolchains/llvm-ios-build/lib/*.a | wc -l
+      - name: Upload the LLVM libraries
+        uses: actions/upload-artifact@v4
+        with:
+          name: llvm-ios
+          path: |
+            toolchains/llvm-ios-build/include
+            toolchains/llvm-host-build/bin/llvm-tblgen
+            toolchains/llvm-ios-build/lib
+          retention-days: 14
+
+  native:
+    needs: llvm
+    runs-on: macos-26-intel
+    timeout-minutes: 350
+    steps:
+      - name: Install sccache
+        run: |
+          name=sccache-v0.21.0-x86_64-apple-darwin
+          base=https://github.com/mozilla/sccache/releases/download/v0.21.0
+          cd "$RUNNER_TEMP"
+          curl -sSLo "$name.tar.gz" "$base/$name.tar.gz"
+          curl -sSLo "$name.tar.gz.sha256" "$base/$name.tar.gz.sha256"
+          expected=$(awk '{print $1}' "$name.tar.gz.sha256")
+          actual=$(shasum -a 256 "$name.tar.gz" | awk '{print $1}')
+          [ "$expected" = "$actual" ] || { echo "::error::sccache checksum mismatch"; exit 1; }
+          tar xzf "$name.tar.gz"
+          mkdir -p "$RUNNER_TEMP/bin"
+          cp "$name/sccache" "$RUNNER_TEMP/bin/"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/sccache" --version
+      - name: Restore the sccache cache
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/Mozilla.sccache
+          key: sccache-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            sccache-${{ runner.os }}-
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Use the newest Xcode
+        run: |
+          newest=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
+          xcodebuild -version
+      - name: Fetch the source submodules
+        run: |
+          git submodule update --init --recursive FEX wine dxmt
+          git submodule status
+      - name: Install the build tools
+        # bison and flex for Wine's widl, cmake/ninja/meson for the rest,
+        # gettext and pkg-config for the autotools configure scripts.
+        run: |
+          brew install cmake ninja meson bison flex pkg-config gettext autoconf automake libtool
+      - name: Install the pinned llvm-mingw toolchain
+        # Wine's arm64ec configure needs its bare-metal clang and strip.
+        run: |
+          name=llvm-mingw-20260421-ucrt-macos-universal
+          sha=bd85a3975723815cef28dbbd2ca2cb0c926f6b348a12a0453f39f7af273cb3f7
+          url="https://github.com/mstorsjo/llvm-mingw/releases/download/20260421/$name.tar.xz"
+          cd "$RUNNER_TEMP"
+          curl -sSLo "$name.tar.xz" "$url"
+          echo "$sha  $name.tar.xz" | shasum -a 256 -c
+          mkdir -p "$GITHUB_WORKSPACE/toolchains"
+          tar -xJf "$name.tar.xz" -C "$GITHUB_WORKSPACE/toolchains"
+          ls "$GITHUB_WORKSPACE/toolchains/$name/bin" | head -3
+      - name: Clone freetype
+        # build/freetype-ios reads research/freetype; win32u merges the archive.
+        run: |
+          git clone --depth 1 --branch VER-2-13-3 https://github.com/freetype/freetype.git research/freetype
+      - name: Build freetype at 14.4
+        run: bash build/freetype-ios/build.sh
+      - name: Build GnuTLS at 14.4
+        run: bash build/gnutls-ios/build.sh
+      - name: Build FFmpeg at 14.4
+        run: bash build/ffmpeg/build.sh
+      - name: Build FEX at 14.4
+        run: bash build/fex-ios/build.sh
+      - name: Build the pairing library
+        run: |
+          rustup target add aarch64-apple-ios
+          bash build/rppairing-ios/build.sh
+      - name: Configure Wine for the host
+        # build/ntdll-unix, build/wineserver and build/win32u-unix read
+        # config.h and the widl headers from wine/build-macos.
+        run: |
+          mkdir -p wine/build-macos
+          cd wine/build-macos
+          if [ ! -f config.status ]; then
+            ../configure --without-x --disable-tests --enable-winegstreamer
+          fi
+          make -j"$(sysctl -n hw.ncpu)" || echo "::warning::Wine host make did not finish; headers may be missing"
+      - name: Configure Wine for arm64ec
+        # dwrite_freetype_ios.c includes dwrite.h/dwrite_3.h from this tree.
+        run: |
+          export PATH="$GITHUB_WORKSPACE/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin:$PATH"
+          mkdir -p wine/build-arm64ec
+          cd wine/build-arm64ec
+          if [ ! -f config.status ]; then
+            ../configure --enable-archs=arm64ec --without-x --disable-tests --enable-winegstreamer
+          fi
+          make -j"$(sysctl -n hw.ncpu)" || echo "::warning::Wine arm64ec make did not finish; headers may be missing"
+          ls include/dwrite.h include/mfobjects.h 2>/dev/null || echo "::warning::widl headers absent"
+      - name: Build the Wine unix libraries at 14.4
+        run: |
+          bash build/ntdll-unix/build.sh
+          bash build/wineserver/build.sh
+          bash build/win32u-unix/build.sh
+      - name: Restore the LLVM libraries
+        uses: actions/download-artifact@v4
+        with:
+          name: llvm-ios
+          path: toolchains
+      - name: Rebuild LLVM's paths after the download
+        # The artifact keeps include/ and lib/ only; DXMT wants the tree paths.
+        run: |
+          mkdir -p toolchains/llvm-ios-build
+          ls toolchains/llvm-ios-build/lib/*.a | wc -l
+      - name: Build DXMT's unix side at 14.4
+        # The Metal Shader Converter package is not redistributable, so the
+        # D3D12 conversion service cannot be built here; the app then runs
+        # D3D9 and D3D11 games but not D3D12 ones.
+        env:
+          MADEIRA_ALLOW_NO_D3D12: "1"
+        run: bash build/dxmt-ios/build.sh
+      - name: Merge libdxmt_combined.a
+        # build/dxmt-ios only refreshes an existing combined archive; the app
+        # links it, so make it here (build/dxmt-ios/README.md, "Unix side").
+        run: |
+          xcrun -sdk iphoneos libtool -static -o build/dxmt-ios/libdxmt_combined.a \
+            build/dxmt-ios/obj/*.o toolchains/llvm-ios-build/lib/*.a
+          cp build/dxmt-ios/libdxmt_combined.a app/Madeira/libdxmt_combined.a
+          ls -l app/Madeira/libdxmt_combined.a
+      - name: Show sccache statistics
+        run: sccache --show-stats || true
+      - name: Check every archive the app links exists
+        run: |
+          missing=0
+          for f in app/Madeira/lib*.a FEX/build-ios/FEXCore/Source/lib*.a \
+                   FEX/build-ios/External/fmt/libfmt.a \
+                   FEX/build-ios/External/cephes/libcephes_128bit.a \
+                   FEX/build-ios/External/xxhash/cmake_unofficial/libxxhash.a \
+                   FEX/build-ios/External/SoftFloat-3e/libsoftfloat_3e.a; do
+            [ -f "$f" ] || { echo "missing: $f"; missing=1; }
+          done
+          exit $missing
+      - name: Package the native inputs
+        run: |
+          tar -czf "$RUNNER_TEMP/native-libs.tar.gz" \
+            app/Madeira/*.a \
+            FEX/build-ios/FEXCore/Source/*.a \
+            FEX/build-ios/External/fmt/libfmt.a \
+            FEX/build-ios/External/cephes/libcephes_128bit.a \
+            FEX/build-ios/External/xxhash/cmake_unofficial/libxxhash.a \
+            FEX/build-ios/External/SoftFloat-3e/libsoftfloat_3e.a
+          ls -lh "$RUNNER_TEMP/native-libs.tar.gz"
+      - name: Upload the native archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-libs
+          path: ${{ runner.temp }}/native-libs.tar.gz
+          retention-days: 14
+
+  app:
+    needs: native
+    runs-on: macos-26-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Use the newest Xcode
+        run: |
+          newest=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
+          xcodebuild -version
+      - name: Fetch FEX headers
+        # The app's HEADER_SEARCH_PATHS point into the FEX source tree.
+        run: git submodule update --init --recursive FEX
+      - name: Restore the native archives
+        uses: actions/download-artifact@v4
+        with:
+          name: native-libs
+          path: ${{ runner.temp }}
+      - name: Unpack the native archives
+        run: |
+          tar -xzf "$RUNNER_TEMP/native-libs.tar.gz" -C "$GITHUB_WORKSPACE"
+          ls app/Madeira/*.a | wc -l
+      - name: Download the Metal toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
+      - name: Supply the Microsoft x64 runtime
+        # tools/fetch-vcruntime.md: these DLLs are Microsoft's, so they are not
+        # in the repository. Extract them from the official redistributable.
+        run: |
+          brew install sevenzip
+          mkdir -p app/Madeira/x86_64-vcruntime
+          curl -sSLo "$RUNNER_TEMP/vc_redist.x64.exe" https://aka.ms/vs/17/release/vc_redist.x64.exe
+          7zz x -y -o"$RUNNER_TEMP/vcr" "$RUNNER_TEMP/vc_redist.x64.exe" > /dev/null
+          for cab in $(find "$RUNNER_TEMP/vcr" -name '*.cab'); do
+            7zz x -y -oapp/Madeira/x86_64-vcruntime "$cab" '*.dll' > /dev/null 2>&1 || true
+          done
+          ls app/Madeira/x86_64-vcruntime/*.dll | wc -l
+      - name: Create the remaining bundle resources
+        # Steam64Compatibility needs Valve's client files and the prefix needs a
+        # host wineboot; this build ships empty folders, which the app accepts.
+        run: |
+          for d in Steam64Compatibility aarch64-windows; do
+            mkdir -p "app/Madeira/$d"
+            touch "app/Madeira/$d/.keep"
+          done
+          mkdir -p "$RUNNER_TEMP/empty-prefix"
+          tar -czf app/Madeira/prefix-template.tar.gz -C "$RUNNER_TEMP/empty-prefix" .
+      - name: Link Madeira-iPad14
+        run: |
+          xcodebuild -project app/Madeira.xcodeproj \
+            -scheme iDeck-iPad14 \
+            -configuration Debug-iPad14 \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build > "$RUNNER_TEMP/build.log" 2>&1 || true
+          tail -60 "$RUNNER_TEMP/build.log"
+          APP=$(find "$RUNNER_TEMP/DerivedData/Build/Products" -name 'Madeira-iPad14.app' -maxdepth 3 | head -1)
+          [ -n "$APP" ] || { echo '::error::no Madeira-iPad14.app was produced'; grep -E ': error:' "$RUNNER_TEMP/build.log" | head -40; exit 1; }
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          du -sh "$APP"
+          lipo -info "$APP/Madeira-iPad14"
+      - name: Package the unsigned IPA
+        run: |
+          python3 tools/package-ipa.py "$APP" "$RUNNER_TEMP/Madeira-iPad14-unsigned.ipa" \
+            --entitlements app/Madeira/Madeira.entitlements
+          ls -lh "$RUNNER_TEMP/Madeira-iPad14-unsigned.ipa"
+      - name: Upload the IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Madeira-iPad14-unsigned-ipa
+          path: |
+            ${{ runner.temp }}/Madeira-iPad14-unsigned.ipa
+            ${{ runner.temp }}/Madeira-iPad14-unsigned.inventory.json
+          retention-days: 30
