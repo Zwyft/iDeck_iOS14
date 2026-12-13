@@ -112,6 +112,13 @@ jobs:
         run: |
           git submodule update --init --recursive FEX wine dxmt
           git submodule status
+      - name: Record the submodule commits
+        # Both caches below are keyed on these lines, so a new Wine, FEX or DXMT
+        # commit can never restore a library built from the old one. There is
+        # deliberately no restore-keys fallback for the same reason.
+        run: |
+          git submodule status --cached | sed 's/^[-+ U]//' | awk '{print $1, $2}' | sort > submodule-shas.txt
+          cat submodule-shas.txt
       - name: Restore the native build outputs
         # A retry then skips the finished libraries. Each script also skips its
         # own finished stages, so a partial restore still saves time.
@@ -125,9 +132,7 @@ jobs:
             research/freetype
             build/freetype-ios/build
             build/rppairing-ios/target
-          key: native-${{ runner.os }}-${{ hashFiles('build/gnutls-ios/**', 'build/ffmpeg/**', 'build/fex-ios/**', 'build/freetype-ios/**', 'build/rppairing-ios/**') }}
-          restore-keys: |
-            native-${{ runner.os }}-
+          key: native-${{ runner.os }}-${{ hashFiles('submodule-shas.txt', 'build/gnutls-ios/**', 'build/ffmpeg/**', 'build/fex-ios/**', 'build/freetype-ios/**', 'build/rppairing-ios/**') }}
       - name: Restore the Wine build trees
         # The configured Wine trees are the slow part of this job; make is
         # incremental on top of them.
@@ -136,9 +141,7 @@ jobs:
           path: |
             wine/build-macos
             wine/build-arm64ec
-          key: wine-macos-${{ hashFiles('build/ntdll-unix/**', 'build/wineserver/**', 'build/win32u-unix/**') }}
-          restore-keys: |
-            wine-macos-
+          key: wine-macos-${{ hashFiles('submodule-shas.txt', 'build/ntdll-unix/**', 'build/wineserver/**', 'build/win32u-unix/**') }}
       - name: Install the build tools that are missing
         # The runner image already carries cmake, ninja, pkg-config, autoconf
         # and flex. Two things need care:
@@ -400,6 +403,24 @@ jobs:
           echo "APP=$APP" >> "$GITHUB_ENV"
           du -sh "$APP"
           lipo -info "$APP/Madeira-iPad14"
+      - name: Check the bundle carries the prefix and the DLL farm
+        # A bundle without these installs and then cannot start a Windows
+        # program at all, so fail here instead of shipping it.
+        run: |
+          prefix="$APP/prefix-template.tar.gz"
+          [ -f "$prefix" ] || { echo "::error::the bundle has no prefix-template.tar.gz"; exit 1; }
+          for entry in system.reg user.reg; do
+            tar -tzf "$prefix" | grep -qE "(^|/)$entry$" \
+              || { echo "::error::the Wine prefix has no $entry"; exit 1; }
+          done
+          farm="$APP/arm64ec-windows"
+          [ -d "$farm" ] || { echo "::error::the bundle has no arm64ec-windows folder"; exit 1; }
+          count=$(find "$farm" -name '*.dll' | wc -l | tr -d ' ')
+          echo "arm64ec DLL count: $count"
+          for dll in ntdll.dll kernel32.dll; do
+            [ -f "$farm/$dll" ] || { echo "::error::the arm64ec DLL farm has no $dll"; exit 1; }
+          done
+
       - name: Package the unsigned IPA
         run: |
           python3 tools/package-ipa.py "$APP" "$RUNNER_TEMP/Madeira-iPad14-unsigned.ipa" \
