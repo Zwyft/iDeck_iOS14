@@ -71,7 +71,8 @@ jobs:
           retention-days: 14
 
   native:
-    needs: llvm
+    # Nothing here needs LLVM: it runs next to the LLVM job so a mistake in the
+    # cheap steps shows up in minutes, not after the hours-long LLVM build.
     runs-on: macos-26-intel
     timeout-minutes: 350
     steps:
