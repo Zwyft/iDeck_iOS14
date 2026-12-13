@@ -23,6 +23,9 @@ if [ -f "$B/CMakeCache.txt" ]; then
 fi
 
 if [ ! -f "$B/CMakeCache.txt" ]; then
+    # TUNE_CPU=native reads /proc/cpuinfo, which macOS does not have, and its
+    # helper script needs Python modules the runner lacks. Build for generic
+    # arm64 instead.
     # FEX picks its architecture from CMAKE_SYSTEM_PROCESSOR, which CMake
     # leaves empty for an iOS target. Name the device architecture here, or
     # the configure stops with "Unsupported processor type".
@@ -30,6 +33,7 @@ if [ ! -f "$B/CMakeCache.txt" ]; then
         -DCMAKE_OSX_ARCHITECTURES=arm64 \
         -DCMAKE_OSX_SYSROOT=iphoneos "-DCMAKE_OSX_DEPLOYMENT_TARGET=$MIN" -DCMAKE_BUILD_TYPE=Release \
         -DBUILD_TESTING=OFF -DBUILD_THUNKS=OFF -DBUILD_FEXCONFIG=OFF -DBUILD_FEX_LINUX_TESTS=OFF \
+        -DTUNE_CPU=none \
         -DENABLE_FEX_ALLOCATOR=OFF -DENABLE_ASSERTIONS=OFF -DENABLE_CLANG_THUNKS=ON -DENABLE_CCACHE=ON
 fi
 cmake --build "$B" --target FEXCore FEXCore_Base
