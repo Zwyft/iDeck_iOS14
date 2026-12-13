@@ -1057,6 +1057,15 @@ struct IDeckLauncher: View {
         default: break
         }
     }
+    /// The pairing step runs inside the app only on builds that can pair it there.
+    /// The 14 build has no such step, so this answers false for every step.
+    private func isPairing(_ step: IDeckSetupStep) -> Bool {
+#if IDECK_IOS14
+        return false
+#else
+        return step == .pairing && pairing.active
+#endif
+    }
     private func stepRow(_ step: IDeckSetupStep, number: Int) -> some View {
         let done = flow.complete(step)
         let current = flow.next == step
@@ -1089,11 +1098,7 @@ struct IDeckLauncher: View {
 #if !IDECK_IOS14
                 if step == .pairing && (pairing.active || !done) { OnDevicePairingPanel() }
 #endif
-#if IDECK_IOS14
-                if current && !done && !state.repairRequiresRestart {
-#else
-                if current && !done && !state.repairRequiresRestart && !(step == .pairing && pairing.active) {
-#endif
+                if current && !done && !state.repairRequiresRestart && !isPairing(step) {
                     Button(actionTitle(step)) { act(step) }
                         .ideckProminentButton().disabled(!canAct(step))
                 }
