@@ -153,15 +153,24 @@ jobs:
           command -v pkg-config >/dev/null || need+=(pkg-config)
           command -v autoconf >/dev/null || need+=(autoconf)
           command -v flex >/dev/null || need+=(flex)
-          if ! bison --version 2>/dev/null | head -1 | grep -qE ' (3|[4-9]|[1-9][0-9])\.'; then need+=(bison); fi
           echo "to install: ${need[*]:-nothing}"
           for formula in ${need[@]+${need[@]}}; do
             timeout 900 brew install "$formula" || echo "::warning::brew install $formula did not finish in 15 minutes"
           done
-          bison_prefix=$(brew --prefix bison 2>/dev/null || true)
-          if [ -n "$bison_prefix" ] && [ -x "$bison_prefix/bin/bison" ]; then
-            echo "$bison_prefix/bin" >> "$GITHUB_PATH"
-            export PATH="$bison_prefix/bin:$PATH"
+          if ! bison --version 2>/dev/null | head -1 | grep -qE ' (3|[4-9]|[1-9][0-9])\.'; then
+            # Homebrew has no bottle for this runner and builds bison from
+            # source, which took more than 15 minutes. GNU's own tarball is
+            # small and takes a few minutes.
+            v=3.8.2
+            curl -sSLo "$RUNNER_TEMP/bison-$v.tar.gz" "https://ftp.gnu.org/gnu/bison/bison-$v.tar.gz"
+            mkdir -p "$RUNNER_TEMP/bison-src"
+            tar -xzf "$RUNNER_TEMP/bison-$v.tar.gz" -C "$RUNNER_TEMP/bison-src"
+            cd "$RUNNER_TEMP/bison-src/bison-$v"
+            ./configure --prefix="$RUNNER_TEMP/bison" > /dev/null
+            make -j"$(sysctl -n hw.ncpu)" > /dev/null
+            make install > /dev/null
+            echo "$RUNNER_TEMP/bison/bin" >> "$GITHUB_PATH"
+            export PATH="$RUNNER_TEMP/bison/bin:$PATH"
           fi
           cmake --version | head -1
           ninja --version
