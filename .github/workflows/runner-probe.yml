@@ -1,0 +1,23 @@
+name: runner probe
+
+# Temporary. Finds which GitHub-hosted macOS label starts a job on this repo.
+on:
+  push:
+    paths:
+      - .github/workflows/runner-probe.yml
+  workflow_dispatch:
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-26-intel, macos-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - name: Say what picked the job up
+        run: |
+          uname -m
+          sw_vers
+          xcodebuild -version
