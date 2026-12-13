@@ -126,7 +126,6 @@ jobs:
         with:
           path: |
             app/Madeira/lib*.a
-            app/Madeira/arm64ec-windows
             FEX/build-ios
             toolchains/gnutls-ios
             toolchains/ffmpeg-ios
@@ -240,22 +239,6 @@ jobs:
           bash build/ntdll-unix/build.sh
           bash build/wineserver/build.sh
           bash build/win32u-unix/build.sh
-      - name: Build the ARM64EC PE ntdll
-        # The repository carries no ntdll.dll for the farm, so build it here.
-        # The script also pads the image and writes it into the farm.
-        run: |
-          export PATH="$GITHUB_WORKSPACE/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin:$PATH"
-          timeout 2700 bash build/wine-pe/build-ntdll.sh
-          ls -l app/Madeira/arm64ec-windows/ntdll.dll
-      - name: Build the ARM64EC PE DLL farm
-        # Wine's builtins for games, then kernel32, which the bundle check
-        # needs. Both share wine/build-arm64ec with the ntdll build.
-        run: |
-          export PATH="$GITHUB_WORKSPACE/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin:$PATH"
-          timeout 5400 bash build/wine-pe/build-modules.sh
-          timeout 1800 bash build/wine-pe/build-modules.sh kernel32
-          ls app/Madeira/arm64ec-windows/*.dll | wc -l
-          ls -l app/Madeira/arm64ec-windows/kernel32.dll
       - name: Build the Wine prefix snapshot
         # tools/build-prefix-snapshot.sh runs wineboot on a host Wine. Use the
         # one this job built in wine/build-macos, so the prefix comes from the
@@ -290,7 +273,6 @@ jobs:
           tar -czf "$RUNNER_TEMP/native-libs.tar.gz" \
             app/Madeira/*.a \
             app/Madeira/prefix-template.tar.gz \
-            app/Madeira/arm64ec-windows \
             FEX/build-ios/FEXCore/Source/*.a \
             FEX/build-ios/External/fmt/libfmt.a \
             FEX/build-ios/External/cephes/libcephes_128bit.a \
@@ -302,6 +284,87 @@ jobs:
         with:
           name: native-libs
           path: ${{ runner.temp }}/native-libs.tar.gz
+          retention-days: 14
+
+  # The PE farm has its own job: the native job was already close to its
+  # 350-minute limit before the farm existed, and a job that stops at the limit
+  # leaves a half-built farm that the next run cannot reuse.
+  pefarm:
+    runs-on: macos-26-intel
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Fetch the Wine submodule
+        run: git submodule update --init wine
+      - name: Record the submodule commits
+        run: |
+          git submodule status --cached | sed 's/^[-+ U]//' | awk '{print $1, $2}' | sort > submodule-shas.txt
+          cat submodule-shas.txt
+      - name: Restore the arm64ec Wine tree and the farm
+        # The native job fills wine/build-arm64ec; this job adds the farm on
+        # top of it. A retry then skips every module it already built.
+        uses: actions/cache@v4
+        with:
+          path: |
+            wine/build-arm64ec
+            app/Madeira/arm64ec-windows
+          key: wine-pe-${{ hashFiles('submodule-shas.txt', 'build/wine-pe/**') }}
+      - name: Install bison 3
+        # Wine's tools/wrc needs bison 3; Homebrew has no bottle here and took
+        # more than 15 minutes to build it, so use GNU's tarball.
+        run: |
+          if ! bison --version 2>/dev/null | head -1 | grep -qE ' (3|[4-9]|[1-9][0-9])\.'; then
+            v=3.8.2
+            curl -sSLo "$RUNNER_TEMP/bison-$v.tar.gz" "https://ftp.gnu.org/gnu/bison/bison-$v.tar.gz"
+            mkdir -p "$RUNNER_TEMP/bison-src"
+            tar -xzf "$RUNNER_TEMP/bison-$v.tar.gz" -C "$RUNNER_TEMP/bison-src"
+            cd "$RUNNER_TEMP/bison-src/bison-$v"
+            ./configure --prefix="$RUNNER_TEMP/bison" > /dev/null
+            make -j"$(sysctl -n hw.ncpu)" > /dev/null
+            make install > /dev/null
+            echo "$RUNNER_TEMP/bison/bin" >> "$GITHUB_PATH"
+            export PATH="$RUNNER_TEMP/bison/bin:$PATH"
+          fi
+          bison --version | head -1
+      - name: Install the pinned llvm-mingw toolchain
+        run: |
+          name=llvm-mingw-20260421-ucrt-macos-universal
+          sha=bd85a3975723815cef28dbbd2ca2cb0c926f6b348a12a0453f39f7af273cb3f7
+          url="https://github.com/mstorsjo/llvm-mingw/releases/download/20260421/$name.tar.xz"
+          cd "$RUNNER_TEMP"
+          curl -sSLo "$name.tar.xz" "$url"
+          echo "$sha  $name.tar.xz" | shasum -a 256 -c
+          mkdir -p "$GITHUB_WORKSPACE/toolchains"
+          tar -xJf "$name.tar.xz" -C "$GITHUB_WORKSPACE/toolchains"
+          ls "$GITHUB_WORKSPACE/toolchains/$name/bin" | head -3
+      - name: Build the ARM64EC PE ntdll
+        # The repository carries no ntdll.dll for the farm. The script pads the
+        # image and writes it into app/Madeira/arm64ec-windows.
+        run: |
+          export PATH="$GITHUB_WORKSPACE/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin:$PATH"
+          timeout 3000 bash build/wine-pe/build-ntdll.sh
+          ls -l app/Madeira/arm64ec-windows/ntdll.dll
+      - name: Build the ARM64EC PE DLL farm
+        # Wine's builtins for games, then kernel32, which the bundle check
+        # needs. Both share wine/build-arm64ec with the ntdll build.
+        run: |
+          export PATH="$GITHUB_WORKSPACE/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin:$PATH"
+          timeout 5400 bash build/wine-pe/build-modules.sh
+          timeout 1800 bash build/wine-pe/build-modules.sh kernel32
+          ls app/Madeira/arm64ec-windows/*.dll | wc -l
+          ls -l app/Madeira/arm64ec-windows/kernel32.dll
+      - name: Package the farm
+        run: |
+          tar -czf "$RUNNER_TEMP/pe-farm.tar.gz" app/Madeira/arm64ec-windows
+          ls -lh "$RUNNER_TEMP/pe-farm.tar.gz"
+      - name: Upload the farm
+        uses: actions/upload-artifact@v4
+        with:
+          name: pe-farm
+          path: ${{ runner.temp }}/pe-farm.tar.gz
           retention-days: 14
 
   dxmt:
@@ -352,7 +415,7 @@ jobs:
           retention-days: 14
 
   app:
-    needs: [native, dxmt]
+    needs: [native, pefarm, dxmt]
     runs-on: macos-26-intel
     timeout-minutes: 120
     steps:
@@ -377,6 +440,15 @@ jobs:
         run: |
           tar -xzf "$RUNNER_TEMP/native-libs.tar.gz" -C "$GITHUB_WORKSPACE"
           ls app/Madeira/*.a | wc -l
+      - name: Restore the PE farm
+        uses: actions/download-artifact@v4
+        with:
+          name: pe-farm
+          path: ${{ runner.temp }}
+      - name: Unpack the PE farm
+        run: |
+          tar -xzf "$RUNNER_TEMP/pe-farm.tar.gz" -C "$GITHUB_WORKSPACE"
+          ls app/Madeira/arm64ec-windows/*.dll | wc -l
       - name: Restore libdxmt_combined.a
         uses: actions/download-artifact@v4
         with:
