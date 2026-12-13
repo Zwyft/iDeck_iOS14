@@ -22,6 +22,12 @@
 // scale (for the anti-aliasing width), `light` 1 in light mode, where the bright band takes
 // the middle instead of the dark one. Output is premultiplied.
 
+// The 14 build passes MTL_PREPROCESSOR_DEFINITIONS=IDECK_IOS14. `[[stitchable]]`
+// needs the Metal 2.4 language (iOS 17) and iPadOS 14 has Metal 2.3, so that build
+// compiles an empty library. The views that use this shader are shimmed out under
+// the same flag.
+#ifndef IDECK_IOS14
+
 #include <metal_stdlib>
 #include <SwiftUI/SwiftUI_Metal.h>
 using namespace metal;
@@ -162,3 +168,5 @@ constant float3 spectrumSum = float3(3.40, 2.75, 2.55);
     if (light < 0.5) { rgb -= 0.2 * rgb * rgb; }
     return half4(half3(rgb * alpha), half(alpha));
 }
+
+#endif // !IDECK_IOS14

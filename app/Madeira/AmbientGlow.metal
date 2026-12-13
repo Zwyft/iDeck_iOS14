@@ -5,6 +5,11 @@
 // instead of glaring, while dark and mid tones pass almost unchanged. `knee` is how much
 // the brightest value comes down (0: off).
 
+// The 14 build passes MTL_PREPROCESSOR_DEFINITIONS=IDECK_IOS14. `[[stitchable]]`
+// needs the Metal 2.4 language (iOS 17) and iPadOS 14 has Metal 2.3, so that build
+// compiles an empty library. The glow view is shimmed out under the same flag.
+#ifndef IDECK_IOS14
+
 #include <metal_stdlib>
 #include <SwiftUI/SwiftUI_Metal.h>
 using namespace metal;
@@ -15,3 +20,5 @@ using namespace metal;
     rgb -= knee * rgb * rgb;
     return half4(half3(rgb * float(color.a)), color.a);
 }
+
+#endif // !IDECK_IOS14
