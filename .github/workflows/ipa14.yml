@@ -71,7 +71,74 @@ jobs:
             toolchains/llvm-ios-build/lib
           retention-days: 14
 
+  # Builds wine/build-arm64ec once. The native job and the PE farm both
+  # restore it from the cache, so the same hour of Wine is paid once, and the
+  # farm keeps going when the native job fails early.
+  winepe:
+    runs-on: macos-26-intel
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Fetch the Wine submodule
+        run: git submodule update --init wine
+      - name: Record the submodule commits
+        run: |
+          git submodule status --cached | sed 's/^[-+ U]//' | awk '{print $1, $2}' | sort > submodule-shas.txt
+          git submodule status --cached wine | sed 's/^[-+ U]//' | awk '{print $1}' > wine-sha.txt
+          cat submodule-shas.txt
+      - name: Restore the arm64ec Wine tree
+        uses: actions/cache@v4
+        with:
+          path: wine/build-arm64ec
+          key: wine-arm64ec-${{ hashFiles('wine-sha.txt') }}
+      - name: Install the pinned llvm-mingw toolchain
+        run: |
+          name=llvm-mingw-20260421-ucrt-macos-universal
+          sha=bd85a3975723815cef28dbbd2ca2cb0c926f6b348a12a0453f39f7af273cb3f7
+          url="https://github.com/mstorsjo/llvm-mingw/releases/download/20260421/$name.tar.xz"
+          cd "$RUNNER_TEMP"
+          curl -sSLo "$name.tar.xz" "$url"
+          echo "$sha  $name.tar.xz" | shasum -a 256 -c
+          mkdir -p "$GITHUB_WORKSPACE/toolchains"
+          tar -xJf "$name.tar.xz" -C "$GITHUB_WORKSPACE/toolchains"
+          ls "$GITHUB_WORKSPACE/toolchains/$name/bin" | head -3
+      - name: Install bison 3
+        # Wine's tools/wrc needs bison 3; Homebrew has no bottle here.
+        run: |
+          if ! bison --version 2>/dev/null | head -1 | grep -qE ' (3|[4-9]|[1-9][0-9])\.'; then
+            v=3.8.2
+            curl -sSLo "$RUNNER_TEMP/bison-$v.tar.gz" "https://ftp.gnu.org/gnu/bison/bison-$v.tar.gz"
+            mkdir -p "$RUNNER_TEMP/bison-src"
+            tar -xzf "$RUNNER_TEMP/bison-$v.tar.gz" -C "$RUNNER_TEMP/bison-src"
+            cd "$RUNNER_TEMP/bison-src/bison-$v"
+            ./configure --prefix="$RUNNER_TEMP/bison" > /dev/null
+            make -j"$(sysctl -n hw.ncpu)" > /dev/null
+            make install > /dev/null
+            echo "$RUNNER_TEMP/bison/bin" >> "$GITHUB_PATH"
+            export PATH="$RUNNER_TEMP/bison/bin:$PATH"
+          fi
+          bison --version | head -1
+      - name: Build the arm64ec Wine tree
+        run: |
+          export PATH="$GITHUB_WORKSPACE/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin:$PATH"
+          mkdir -p wine/build-arm64ec
+          cd wine/build-arm64ec
+          if [ ! -f config.status ]; then
+            ../configure --enable-archs=arm64ec --without-x --disable-tests --enable-winegstreamer
+          fi
+          timeout 3000 make -j"$(sysctl -n hw.ncpu)" || echo "::warning::Wine arm64ec make did not finish"
+          ls include/dwrite.h include/mfobjects.h
+      - name: Check the tree carries the widl headers
+        run: |
+          for h in dwrite.h mfobjects.h; do
+            [ -s "wine/build-arm64ec/include/$h" ] || { echo "::error::wine/build-arm64ec/include/$h is missing, so the native job cannot link"; exit 1; }
+          done
+
   native:
+    needs: winepe
     # Nothing here needs LLVM: it runs next to the LLVM job so a mistake in the
     # cheap steps shows up in minutes, not after the hours-long LLVM build.
     runs-on: macos-26-intel
@@ -118,6 +185,7 @@ jobs:
         # deliberately no restore-keys fallback for the same reason.
         run: |
           git submodule status --cached | sed 's/^[-+ U]//' | awk '{print $1, $2}' | sort > submodule-shas.txt
+          git submodule status --cached wine | sed 's/^[-+ U]//' | awk '{print $1}' > wine-sha.txt
           cat submodule-shas.txt
       - name: Restore the native build outputs
         # A retry then skips the finished libraries. Each script also skips its
@@ -133,15 +201,20 @@ jobs:
             build/freetype-ios/build
             build/rppairing-ios/target
           key: native-${{ runner.os }}-${{ hashFiles('submodule-shas.txt', 'build/gnutls-ios/**', 'build/ffmpeg/**', 'build/fex-ios/**', 'build/freetype-ios/**', 'build/rppairing-ios/**') }}
-      - name: Restore the Wine build trees
-        # The configured Wine trees are the slow part of this job; make is
-        # incremental on top of them.
+      - name: Restore the host Wine build tree
+        # The configured tree is the slow part of this job; make is incremental
+        # on top of it.
         uses: actions/cache@v4
         with:
-          path: |
-            wine/build-macos
-            wine/build-arm64ec
+          path: wine/build-macos
           key: wine-macos-${{ hashFiles('submodule-shas.txt', 'build/ntdll-unix/**', 'build/wineserver/**', 'build/win32u-unix/**') }}
+      - name: Restore the arm64ec Wine tree
+        # The winepe job builds this tree once. This job only reads dwrite.h
+        # and mfobjects.h from it, so it must not build it again.
+        uses: actions/cache@v4
+        with:
+          path: wine/build-arm64ec
+          key: wine-arm64ec-${{ hashFiles('wine-sha.txt') }}
       - name: Install the build tools that are missing
         # The runner image already carries cmake, ninja, pkg-config, autoconf
         # and flex. Two things need care:
@@ -223,17 +296,11 @@ jobs:
             ../configure --enable-archs=x86_64 --without-x --disable-tests --enable-winegstreamer
           fi
           timeout 2400 make -j"$(sysctl -n hw.ncpu)" || echo "::warning::Wine host make did not finish; headers may be missing"
-      - name: Configure Wine for arm64ec
+      - name: Check the arm64ec Wine headers
         # dwrite_freetype_ios.c includes dwrite.h/dwrite_3.h from this tree.
         run: |
-          export PATH="$GITHUB_WORKSPACE/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin:$PATH"
-          mkdir -p wine/build-arm64ec
-          cd wine/build-arm64ec
-          if [ ! -f config.status ]; then
-            ../configure --enable-archs=arm64ec --without-x --disable-tests --enable-winegstreamer
-          fi
-          timeout 2400 make -j"$(sysctl -n hw.ncpu)" || echo "::warning::Wine arm64ec make did not finish; headers may be missing"
-          ls include/dwrite.h include/mfobjects.h 2>/dev/null || echo "::warning::widl headers absent"
+          ls wine/build-arm64ec/include/dwrite.h wine/build-arm64ec/include/mfobjects.h \
+            || { echo "::error::the winepe job's arm64ec tree has no widl headers"; exit 1; }
       - name: Build the Wine unix libraries at 14.4
         run: |
           bash build/ntdll-unix/build.sh
@@ -290,6 +357,7 @@ jobs:
   # 350-minute limit before the farm existed, and a job that stops at the limit
   # leaves a half-built farm that the next run cannot reuse.
   pefarm:
+    needs: winepe
     runs-on: macos-26-intel
     timeout-minutes: 330
     steps:
@@ -302,15 +370,19 @@ jobs:
       - name: Record the submodule commits
         run: |
           git submodule status --cached | sed 's/^[-+ U]//' | awk '{print $1, $2}' | sort > submodule-shas.txt
+          git submodule status --cached wine | sed 's/^[-+ U]//' | awk '{print $1}' > wine-sha.txt
           cat submodule-shas.txt
-      - name: Restore the arm64ec Wine tree and the farm
-        # The native job fills wine/build-arm64ec; this job adds the farm on
-        # top of it. A retry then skips every module it already built.
+      - name: Restore the arm64ec Wine tree
+        # Built once by the winepe job; this job only adds the farm on top.
         uses: actions/cache@v4
         with:
-          path: |
-            wine/build-arm64ec
-            app/Madeira/arm64ec-windows
+          path: wine/build-arm64ec
+          key: wine-arm64ec-${{ hashFiles('wine-sha.txt') }}
+      - name: Restore the farm
+        # A retry then skips every module it already built.
+        uses: actions/cache@v4
+        with:
+          path: app/Madeira/arm64ec-windows
           key: wine-pe-${{ hashFiles('submodule-shas.txt', 'build/wine-pe/**') }}
       - name: Install bison 3
         # Wine's tools/wrc needs bison 3; Homebrew has no bottle here and took
