@@ -8,13 +8,35 @@
 // suspended while a game runs, and the sign-in stays in SteamSignIn.
 
 import Foundation
+#if IDECK_IOS14
+import Combine
+#endif
 
 /// Manages the authenticated Steam session: login, heartbeat, reconnection, message routing.
+#if IDECK_IOS14
+/// The 14 build has no Observation framework (iOS 17), so the session is an
+/// ObservableObject. `SteamOwnedLibrary` owns it and copies out what the views
+/// show, so only those properties need `@Published`.
+@MainActor
+final class SteamSession: ObservableObject {
+#else
 @Observable
 @MainActor
 class SteamSession {
+#endif
     // MARK: - Published State
 
+#if IDECK_IOS14
+    @Published private(set) var connectionState: SteamConnectionState = .disconnected
+    @Published private(set) var steamID: UInt64 = 0
+    @Published private(set) var accountName: String = ""
+    @Published private(set) var personaName: String = ""
+    @Published private(set) var cellID: UInt32 = 0
+    /// While true the session neither connects nor reconnects: a game session
+    /// runs, and Valve's own client must be the only one logged on with this
+    /// account (see `suspend()`).
+    @Published private(set) var isSuspended = false
+#else
     private(set) var connectionState: SteamConnectionState = .disconnected
     private(set) var steamID: UInt64 = 0
     private(set) var accountName: String = ""
@@ -24,6 +46,7 @@ class SteamSession {
     /// runs, and Valve's own client must be the only one logged on with this
     /// account (see `suspend()`).
     private(set) var isSuspended = false
+#endif
 
     // MARK: - Internal State
 
