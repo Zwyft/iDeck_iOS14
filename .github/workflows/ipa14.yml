@@ -148,8 +148,11 @@ jobs:
             # One runner could not reach ftp.gnu.org (curl 28), so try the
             # mirror first and retry a dropped connection.
             ok=
+            # --max-time and --speed-limit: one runner stalled mid-download and
+            # held the job for half an hour.
             for base in https://mirrors.kernel.org/gnu/bison https://ftp.gnu.org/gnu/bison; do
-              if curl -fsSL --retry 3 --connect-timeout 30 \
+              if curl -fsSL --connect-timeout 30 --max-time 300 \
+                   --speed-limit 20000 --speed-time 60 \
                    -o "$RUNNER_TEMP/bison-$v.tar.gz" "$base/bison-$v.tar.gz"; then ok=1; break; fi
             done
             [ -n "$ok" ] || { echo "::error::could not download bison $v"; exit 1; }
@@ -299,8 +302,11 @@ jobs:
             # One runner could not reach ftp.gnu.org (curl 28), so try the
             # mirror first and retry a dropped connection.
             ok=
+            # --max-time and --speed-limit: one runner stalled mid-download and
+            # held the job for half an hour.
             for base in https://mirrors.kernel.org/gnu/bison https://ftp.gnu.org/gnu/bison; do
-              if curl -fsSL --retry 3 --connect-timeout 30 \
+              if curl -fsSL --connect-timeout 30 --max-time 300 \
+                   --speed-limit 20000 --speed-time 60 \
                    -o "$RUNNER_TEMP/bison-$v.tar.gz" "$base/bison-$v.tar.gz"; then ok=1; break; fi
             done
             [ -n "$ok" ] || { echo "::error::could not download bison $v"; exit 1; }
@@ -489,8 +495,11 @@ jobs:
             # One runner could not reach ftp.gnu.org (curl 28), so try the
             # mirror first and retry a dropped connection.
             ok=
+            # --max-time and --speed-limit: one runner stalled mid-download and
+            # held the job for half an hour.
             for base in https://mirrors.kernel.org/gnu/bison https://ftp.gnu.org/gnu/bison; do
-              if curl -fsSL --retry 3 --connect-timeout 30 \
+              if curl -fsSL --connect-timeout 30 --max-time 300 \
+                   --speed-limit 20000 --speed-time 60 \
                    -o "$RUNNER_TEMP/bison-$v.tar.gz" "$base/bison-$v.tar.gz"; then ok=1; break; fi
             done
             [ -n "$ok" ] || { echo "::error::could not download bison $v"; exit 1; }
