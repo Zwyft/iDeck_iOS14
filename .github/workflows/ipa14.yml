@@ -169,31 +169,6 @@ jobs:
           bash build/ntdll-unix/build.sh
           bash build/wineserver/build.sh
           bash build/win32u-unix/build.sh
-      - name: Restore the LLVM libraries
-        uses: actions/download-artifact@v4
-        with:
-          name: llvm-ios
-          path: toolchains
-      - name: Rebuild LLVM's paths after the download
-        # The artifact keeps include/ and lib/ only; DXMT wants the tree paths.
-        run: |
-          mkdir -p toolchains/llvm-ios-build
-          ls toolchains/llvm-ios-build/lib/*.a | wc -l
-      - name: Build DXMT's unix side at 14.4
-        # The Metal Shader Converter package is not redistributable, so the
-        # D3D12 conversion service cannot be built here; the app then runs
-        # D3D9 and D3D11 games but not D3D12 ones.
-        env:
-          MADEIRA_ALLOW_NO_D3D12: "1"
-        run: bash build/dxmt-ios/build.sh
-      - name: Merge libdxmt_combined.a
-        # build/dxmt-ios only refreshes an existing combined archive; the app
-        # links it, so make it here (build/dxmt-ios/README.md, "Unix side").
-        run: |
-          xcrun -sdk iphoneos libtool -static -o build/dxmt-ios/libdxmt_combined.a \
-            build/dxmt-ios/obj/*.o toolchains/llvm-ios-build/lib/*.a
-          cp build/dxmt-ios/libdxmt_combined.a app/Madeira/libdxmt_combined.a
-          ls -l app/Madeira/libdxmt_combined.a
       - name: Show sccache statistics
         run: sccache --show-stats || true
       - name: Check every archive the app links exists
@@ -224,8 +199,55 @@ jobs:
           path: ${{ runner.temp }}/native-libs.tar.gz
           retention-days: 14
 
+  dxmt:
+    needs: llvm
+    runs-on: macos-26-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Use the newest Xcode
+        run: |
+          newest=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
+          xcodebuild -version
+      - name: Download the Metal toolchain
+        # build/dxmt-ios compiles three Metal shaders with the macOS compiler.
+        run: xcodebuild -downloadComponent MetalToolchain
+      - name: Fetch DXMT
+        run: git submodule update --init --recursive dxmt
+      - name: Restore the LLVM libraries
+        # The artifact keeps the workspace-relative paths under toolchains/.
+        uses: actions/download-artifact@v4
+        with:
+          name: llvm-ios
+          path: toolchains
+      - name: Build DXMT's unix side at 14.4
+        # The Metal Shader Converter package is not redistributable, so the
+        # D3D12 conversion service cannot be built here; the app then runs
+        # D3D9 and D3D11 games but not D3D12 ones.
+        env:
+          MADEIRA_ALLOW_NO_D3D12: "1"
+        run: bash build/dxmt-ios/build.sh
+      - name: Merge libdxmt_combined.a
+        # build/dxmt-ios only refreshes an existing combined archive; the app
+        # links it, so make it here (build/dxmt-ios/README.md, "Unix side").
+        run: |
+          xcrun -sdk iphoneos libtool -static -o build/dxmt-ios/libdxmt_combined.a \
+            build/dxmt-ios/obj/*.o toolchains/llvm-ios-build/lib/*.a
+          cp build/dxmt-ios/libdxmt_combined.a app/Madeira/libdxmt_combined.a
+          ls -l app/Madeira/libdxmt_combined.a
+      - name: Upload libdxmt_combined.a
+        uses: actions/upload-artifact@v4
+        with:
+          name: dxmt
+          path: app/Madeira/libdxmt_combined.a
+          retention-days: 14
+
   app:
-    needs: native
+    needs: [native, dxmt]
     runs-on: macos-26-intel
     timeout-minutes: 120
     steps:
@@ -250,6 +272,11 @@ jobs:
         run: |
           tar -xzf "$RUNNER_TEMP/native-libs.tar.gz" -C "$GITHUB_WORKSPACE"
           ls app/Madeira/*.a | wc -l
+      - name: Restore libdxmt_combined.a
+        uses: actions/download-artifact@v4
+        with:
+          name: dxmt
+          path: app/Madeira
       - name: Download the Metal toolchain
         run: xcodebuild -downloadComponent MetalToolchain
       - name: Supply the Microsoft x64 runtime
