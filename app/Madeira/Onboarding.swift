@@ -244,7 +244,9 @@ struct OnboardingView: View {
             }
             .background(Color.ideckUI(.systemGroupedBackground).ignoresSafeArea())
         }
+#if !IDECK_IOS14
         .interactiveDismissDisabled()
+#endif
         .sheet(isPresented: $showSignIn) { SteamSignInView() }
 #if !IDECK_IOS14
         .fileImporter(isPresented: $importingPairingFile,
