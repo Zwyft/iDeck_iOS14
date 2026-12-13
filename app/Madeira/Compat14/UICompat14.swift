@@ -693,3 +693,24 @@ func ideckAbbreviatedDay(_ date: Date) -> String {
     return date.formatted(date: .abbreviated, time: .omitted)
 #endif
 }
+
+/// `Date.formatted(.relative(presentation: .named))` (iOS 15): a relative date
+/// such as "yesterday" in words.
+func ideckRelativeDate(_ date: Date) -> String {
+#if IDECK_IOS14
+    let formatter = RelativeDateTimeFormatter()
+    formatter.unitsStyle = .full
+    return formatter.localizedString(for: date, relativeTo: Date())
+#else
+    return date.formatted(.relative(presentation: .named))
+#endif
+}
+
+/// `Task.sleep(for: .seconds(_))` (iOS 16): the nanosecond call on iPadOS 14.
+func ideckSleep(seconds: Double) async throws {
+#if IDECK_IOS14
+    try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+#else
+    try await Task.sleep(for: .seconds(seconds))
+#endif
+}

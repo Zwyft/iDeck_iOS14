@@ -20,7 +20,18 @@ jobs:
   native-14:
     runs-on: macos-26-intel
     timeout-minutes: 240
+    env:
+      SCCACHE_CACHE_SIZE: 5G
     steps:
+      - name: Install sccache
+        run: brew install sccache && sccache --version
+      - name: Restore the sccache cache
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/Mozilla.sccache
+          key: sccache-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            sccache-${{ runner.os }}-
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
@@ -39,6 +50,9 @@ jobs:
         env:
           MADEIRA_IOS_MIN: "14.4"
         run: bash build/fex-ios/build.sh
+      - name: Show sccache statistics
+        run: sccache --show-stats
+
       - name: Check both CMake caches say 14.4
         run: |
           for cache in build/freetype-ios/build/CMakeCache.txt FEX/build-ios/CMakeCache.txt; do

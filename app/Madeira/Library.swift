@@ -1420,11 +1420,16 @@ enum LibraryRendererBadge {
 /// the search field below.
 struct LibraryLargeTitle: ToolbarContent {
     var body: some ToolbarContent {
+#if IDECK_IOS14
+        // A conditional ToolbarContent needs buildEither (iOS 16).
+        ToolbarItem(placement: .ideckLeading) { LibraryTitleText() }
+#else
         if #available(iOS 26.0, *) {
             ToolbarItem(placement: .ideckLeading) { LibraryTitleText() }.sharedBackgroundVisibility(.hidden)
         } else {
             ToolbarItem(placement: .ideckLeading) { LibraryTitleText() }
         }
+#endif
     }
 }
 
@@ -1635,8 +1640,16 @@ struct LibraryNavSearch: UIViewControllerRepresentable {
             let layer = bar.layer
             let now = layer.convertTime(CACurrentMediaTime(), from: nil)
             let squeezed = 0.985, inTime = 0.12
+#if IDECK_IOS14
+            // `init(perceptualDuration:bounce:)` needs iOS 17; these damping
+            // and stiffness values spring the same way.
+            let back = CASpringAnimation(keyPath: "transform.scale")
+            back.damping = 12
+            back.stiffness = 180
+#else
             let back = CASpringAnimation(perceptualDuration: 0.5, bounce: 0.5)
             back.keyPath = "transform.scale"
+#endif
             back.fromValue = squeezed
             back.toValue = 1
             back.beginTime = now + inTime
@@ -1680,7 +1693,10 @@ struct LibraryNavSearch: UIViewControllerRepresentable {
             owner = target
             let item = target.navigationItem
             if item.searchController !== c.controller { item.searchController = c.controller }
+#if !IDECK_IOS14
+            // `preferredSearchBarPlacement` needs iOS 16; iPadOS 14 stacks it.
             if item.preferredSearchBarPlacement != .stacked { item.preferredSearchBarPlacement = .stacked }
+#endif
             if item.hidesSearchBarWhenScrolling { item.hidesSearchBarWhenScrolling = false }
             // iOS 26 otherwise moves it to the bottom of an iPhone screen, beside the tab bar.
             if #available(iOS 26.0, *), item.searchBarPlacementAllowsToolbarIntegration {
@@ -1957,7 +1973,10 @@ struct AmbientGlow: View {
             // In the dark the light adds to the page (plusLighter): a very bright artwork's
             // light is brought down at the top (AmbientGlow.metal) so it does not glare.
             // ml1219: off on a light page, where a knee of 0 left every pixel as it was.
+#if !IDECK_IOS14
+            // The stitchable shaders need iOS 17 and Metal 2.4.
             .colorEffect(ShaderLibrary.ambientKnee(.float(0.3)), isEnabled: dark)
+#endif
             .ideckMask { AmbientMovie.mask(f.light) }
             .ideckMask {
                 let turn = reduceMotion ? 0 : 1.2 * sin(t * 0.12 + Double(seed % 97))
@@ -2111,9 +2130,14 @@ struct LiquidMetalFill: View {
             IDeckTimeline(interval: 1.0 / 60, paused: reduceMotion) { date in
                 // Kept small, so the shader's float time stays precise.
                 let time = Float(date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600))
+#if IDECK_IOS14
+                // The liquid metal fill needs the stitchable shaders (iOS 17).
+                Rectangle()
+#else
                 Rectangle()
                     .colorEffect(ShaderLibrary.liquidMetal(.float2(geometry.size), .float(reduceMotion ? 0 : time),
                                                            .float(Float(displayScale)), .float(scheme == .light ? 1 : 0)))
+#endif
             }
         }
         .allowsHitTesting(false)
@@ -2646,7 +2670,15 @@ struct LibraryView: View {
 #endif
         .toolbar {
             LibraryLargeTitle()
+#if IDECK_IOS14
+            // A conditional inside ToolbarContent needs buildEither (iOS 16):
+            // the 14 build attaches both groups, and each one's items appear
+            // only on their own tab.
+            libraryToolbar
+            settingsToolbar
+#else
             if tab == 0 { libraryToolbar } else { settingsToolbar }
+#endif
         }
         // On the tab view, not inside one tab's page: an alert attached to the Library
         // page cannot present while Settings is showing, so an error raised there (its
@@ -2676,8 +2708,9 @@ struct LibraryView: View {
             if selected == nil, !browser, !onboarding.presented, command == "tab" { switchTab(to: 1 - tab) }
         }
     }
-    @ToolbarContentBuilder private var libraryToolbar: some ToolbarContent {
-        ToolbarItem(placement: .ideckTrailing) {
+    /// The library's options menu. A separate property so the 14 build can
+    /// show it only on the library tab (see `libraryToolbar`).
+    private var libraryOptionsMenu: some View {
             Menu {
                 Picker("Library layout", selection: $layout) {
                     Label("Cards", systemImage: "square.grid.2x2").tag("cards")
@@ -2698,18 +2731,42 @@ struct LibraryView: View {
                     Label("Folder size", systemImage: "internaldrive").tag("size")
                 }
             } label: { Label("Library options", systemImage: "line.3.horizontal.decrease") }
+    }
+    private var addExecutableButton: some View {
+        Button { browser = true } label: { Label("Add executable", systemImage: "plus") }
+    }
+    private var enableJITButton: some View {
+        Button(action: enableJIT) {
+            HStack(spacing: 6) {
+                Text("Enable JIT")
+                Image(systemName: "bolt.fill").accessibilityHidden(true)
+            }
         }
-        ToolbarItem(placement: .ideckTrailing) { Button { browser = true } label: { Label("Add executable", systemImage: "plus") } }
+        .disabled(jitState.enabled)
+    }
+    @ToolbarContentBuilder private var libraryToolbar: some ToolbarContent {
+        ToolbarItem(placement: .ideckTrailing) {
+#if IDECK_IOS14
+            if tab == 0 { libraryOptionsMenu }
+#else
+            libraryOptionsMenu
+#endif
+        }
+        ToolbarItem(placement: .ideckTrailing) {
+#if IDECK_IOS14
+            if tab == 0 { addExecutableButton }
+#else
+            addExecutableButton
+#endif
+        }
     }
     @ToolbarContentBuilder private var settingsToolbar: some ToolbarContent {
         ToolbarItem(placement: .ideckTrailing) {
-            Button(action: enableJIT) {
-                HStack(spacing: 6) {
-                    Text("Enable JIT")
-                    Image(systemName: "bolt.fill").accessibilityHidden(true)
-                }
-            }
-            .disabled(jitState.enabled)
+#if IDECK_IOS14
+            if tab != 0 { enableJITButton }
+#else
+            enableJITButton
+#endif
         }
     }
     private func switchTab(to newTab: Int) {
@@ -3133,7 +3190,7 @@ struct LibraryDetail: View {
                             if let appID = entry.steamAppID, let summary = SteamOwnedLibrary.shared.playtime[appID]?.summary {
                                 Text(summary).font(.subheadline).ideckForeground(.secondary)
                             } else if let played = entry.lastPlayed {
-                                Text("Last played \(played.formatted(.relative(presentation: .named)))").font(.subheadline).ideckForeground(.secondary)
+                                Text("Last played \(ideckRelativeDate(played))").font(.subheadline).ideckForeground(.secondary)
                             }
                             // A game Valve's client starts (Madeira Dock): can it start without a connection?
                             if DockOffline.enabled, let appID = entry.steamAppID, !entry.startsSteamGameDirectly {
@@ -3248,7 +3305,13 @@ struct LibraryDetail: View {
                 // A Steam game starts with Steam's own launch option through Madeira Dock.
                 if entry.desktop != true && entry.steamAppID == nil {
                     Section {
+                        // `TextField(_:text:axis:)` needs iOS 16; the 14 build takes
+                        // the single-line field, with the line limit below.
+#if IDECK_IOS14
+                        TextField("Launch arguments", text: $entry.arguments)
+#else
                         TextField("Launch arguments", text: $entry.arguments, axis: .vertical)
+#endif
                             .font(.system(.body, design: .monospaced)).ideckLineLimit(1...4)
                             .autocorrectionDisabled().ideckTextInputAutocapitalization()
                         LaunchFlagChips(arguments: $entry.arguments)
@@ -3519,7 +3582,7 @@ struct ControllerBindsPage: View {
 
     var body: some View {
         ForEach(Self.groups, id: \.0) { group in
-            Section(group.0) {
+            IDeckSection(group.0) {
                 ForEach(group.1, id: \.self) { name in row(name) }
             }
         }
@@ -4069,7 +4132,7 @@ struct LibraryFloatingItem: View {
         .ideckTask(id: touched) {
             guard isMenu else { return }
             faded = false
-            do { try await Task.sleep(for: .seconds(3)); withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.5)) { faded = true } } catch { }
+            do { try await ideckSleep(seconds: 3); withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.5)) { faded = true } } catch { }
         }
     }
 }
@@ -4108,7 +4171,7 @@ struct LibraryHUD: View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 if model.launching, let entry = model.activeEntry {
-                    launchBackdrop(entry).overlay(.black.opacity(0.65)).ignoresSafeArea()
+                    launchBackdrop(entry).overlay(Color.black.opacity(0.65)).ignoresSafeArea()
                         .opacity(launchVisible ? 1 : 0)
                     launchView(entry, geometry: geo)
                         .opacity(launchVisible ? 1 : 0)
@@ -4576,7 +4639,14 @@ final class LibraryKeyInput: UIView, UIKeyInput {
         let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 650, height: 52)); scroll.backgroundColor = .secondarySystemBackground
         let row = UIStackView(); row.axis = .horizontal; row.spacing = 5
         for (title, key) in [("Esc", 0x1b), ("Ctrl", 0x11), ("Shift", 0x10), ("Alt", 0x12), ("Tab", 0x09), ("Enter", 0x0d), ("←", 0x25), ("↑", 0x26), ("↓", 0x28), ("→", 0x27), ("Done", 0)] {
-            let button = UIButton(type: .system); button.configuration = .tinted(); button.setTitle(title, for: .normal)
+            let button = UIButton(type: .system)
+#if IDECK_IOS14
+            // `UIButton.Configuration` needs iOS 15: tint the older button instead.
+            button.backgroundColor = UIColor.tintColor.withAlphaComponent(0.15)
+#else
+            button.configuration = .tinted()
+#endif
+            button.setTitle(title, for: .normal)
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
             button.addAction(UIAction { [weak self, weak button] _ in
                 guard let self else { return }
