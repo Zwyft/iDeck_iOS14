@@ -17,24 +17,24 @@ OUT_LIB="$BUILD_DIR/libdxmt_unix.a"
 
 mkdir -p "$OBJ_DIR"
 # std::format is unusable at this deployment target (format_compat.hpp says
-# why). Patch the three users and restore them at exit, so the pinned dxmt
-# submodule stays unchanged.
-FORMAT_COMPAT="$BUILD_DIR/format_compat.hpp"
-FORMAT_PATCHED=
-for f in "$DXMT_SRC/airconv/dxbc_converter_gs.cpp" "$DXMT_SRC/airconv/dxbc_signature.cpp" "$DXMT_SRC/airconv/nt/air_builder.cpp"; do
-    sed -i.bak -e 's/std::format(/madeira::format(/g' "$f"
-    FORMAT_PATCHED="$FORMAT_PATCHED $f"
+# why). Build staged copies of the three files that use it: the copies include
+# the shim, so no other object can use the smaller formatter, and the pinned
+# dxmt submodule is never edited.
+FORMAT_STAGE="$BUILD_DIR/patched"
+FORMAT_SOURCES="airconv/dxbc_converter_gs.cpp airconv/dxbc_signature.cpp airconv/nt/air_builder.cpp"
+rm -rf "$FORMAT_STAGE"
+rm -f "$BUILD_DIR/failed.txt"
+for src in $FORMAT_SOURCES; do
+    dst="$FORMAT_STAGE/$src"
+    mkdir -p "$(dirname "$dst")"
+    {
+        echo '#include "format_compat.hpp"'
+        sed 's/std::format(/MADEIRA_FORMAT(/g' "$DXMT_SRC/$src"
+    } > "$dst"
 done
-restore_format_sources() {
-    local f
-    for f in $FORMAT_PATCHED; do
-        if [ -f "$f.bak" ]; then mv "$f.bak" "$f"; fi
-    done
-}
-trap restore_format_sources EXIT
 
 COMMON_FLAGS="-arch arm64 -isysroot $SDK -miphoneos-version-min=${MADEIRA_IOS_MIN:-18.0} -fblocks -O2"
-INCLUDES="-I$DXMT_ROOT/include -I$DXMT_ROOT/libs -I$DXMT_SRC/winemetal -I$DXMT_SRC/airconv"
+INCLUDES="-I$BUILD_DIR -I$DXMT_ROOT/include -I$DXMT_ROOT/libs -I$DXMT_SRC/winemetal -I$DXMT_SRC/airconv"
 INCLUDES_DIRECTX="-I$DXMT_ROOT/include/native/directx -I$DXMT_ROOT/include/native/windows"
 INCLUDES_SHADERS="-I$BUILD_DIR/shader-headers"
 LLVM_INCLUDES="-I$LLVM_BUILD/include -I$LLVM_SRC/include"
@@ -104,7 +104,7 @@ compile_cxx() {
     # MADEIRA_ONLY=<name>: recompile one object only.
     if [ -n "${MADEIRA_ONLY:-}" ] && [ "$name" != "$MADEIRA_ONLY" ]; then return 0; fi
     printf "  %-40s " "$name"
-    if xcrun -sdk iphoneos clang++ $COMMON_FLAGS $CXX_FLAGS $INCLUDES $INCLUDES_DIRECTX $INCLUDES_SHADERS $LLVM_INCLUDES $AIRCONV_DEFS -include "$FORMAT_COMPAT" $extra \
+    if xcrun -sdk iphoneos clang++ $COMMON_FLAGS $CXX_FLAGS $INCLUDES $INCLUDES_DIRECTX $INCLUDES_SHADERS $LLVM_INCLUDES $AIRCONV_DEFS $extra \
         -c "$src" -o "$OBJ_DIR/$name.o" 2>"$OBJ_DIR/$name.err"; then
         echo "OK"; SUCCEEDED=$((SUCCEEDED+1))
     else
@@ -240,10 +240,14 @@ for cpp in airconv_context.cpp air_type.cpp air_signature.cpp air_operations.cpp
            dxbc_converter_basicblock.cpp dxbc_converter_cfg.cpp \
            dxbc_instructions.cpp dxbc_signature.cpp metallib_writer.cpp \
            dxso_compile.cpp ffp_compile.cpp; do
+    case " $FORMAT_SOURCES " in *" airconv/$cpp "*) continue ;; esac
     name=$(basename "$cpp" .cpp)
     compile_cxx "$DXMT_SRC/airconv/$cpp" "$name"
 done
-compile_cxx "$DXMT_SRC/airconv/nt/air_builder.cpp" air_builder
+# The staged copies. Only these three include the format shim.
+compile_cxx "$FORMAT_STAGE/airconv/dxbc_converter_gs.cpp" dxbc_converter_gs
+compile_cxx "$FORMAT_STAGE/airconv/dxbc_signature.cpp" dxbc_signature
+compile_cxx "$FORMAT_STAGE/airconv/nt/air_builder.cpp" air_builder "-I$DXMT_SRC/airconv/nt"
 compile_cxx "$DXMT_SRC/airconv/nt/dxbc_converter_base.cpp" dxbc_converter_base
 compile_cxx "$DXMT_SRC/airconv/transforms/lower_16bit_texread.cpp" lower_16bit_texread
 
@@ -359,6 +363,8 @@ echo ""
 echo "Results: $SUCCEEDED succeeded, $FAILED failed"
 if [ -n "$FAILED_FILES" ]; then
     echo "Failed:$FAILED_FILES"
+    printf '%s
+' $FAILED_FILES > "$BUILD_DIR/failed.txt"
     echo "See .err files in $OBJ_DIR/"
     exit 1
 fi
