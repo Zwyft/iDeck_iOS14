@@ -16,6 +16,22 @@ OBJ_DIR="$BUILD_DIR/obj"
 OUT_LIB="$BUILD_DIR/libdxmt_unix.a"
 
 mkdir -p "$OBJ_DIR"
+# std::format is unusable at this deployment target (format_compat.hpp says
+# why). Patch the three users and restore them at exit, so the pinned dxmt
+# submodule stays unchanged.
+FORMAT_COMPAT="$BUILD_DIR/format_compat.hpp"
+FORMAT_PATCHED=
+for f in "$DXMT_SRC/airconv/dxbc_converter_gs.cpp" "$DXMT_SRC/airconv/dxbc_signature.cpp" "$DXMT_SRC/airconv/nt/air_builder.cpp"; do
+    sed -i.bak -e 's/std::format(/madeira::format(/g' -e '/^#include <format>/d' "$f"
+    FORMAT_PATCHED="$FORMAT_PATCHED $f"
+done
+restore_format_sources() {
+    local f
+    for f in $FORMAT_PATCHED; do
+        if [ -f "$f.bak" ]; then mv "$f.bak" "$f"; fi
+    done
+}
+trap restore_format_sources EXIT
 
 COMMON_FLAGS="-arch arm64 -isysroot $SDK -miphoneos-version-min=${MADEIRA_IOS_MIN:-18.0} -fblocks -O2"
 INCLUDES="-I$DXMT_ROOT/include -I$DXMT_ROOT/libs -I$DXMT_SRC/winemetal -I$DXMT_SRC/airconv"
@@ -88,7 +104,7 @@ compile_cxx() {
     # MADEIRA_ONLY=<name>: recompile one object only.
     if [ -n "${MADEIRA_ONLY:-}" ] && [ "$name" != "$MADEIRA_ONLY" ]; then return 0; fi
     printf "  %-40s " "$name"
-    if xcrun -sdk iphoneos clang++ $COMMON_FLAGS $CXX_FLAGS $INCLUDES $INCLUDES_DIRECTX $INCLUDES_SHADERS $LLVM_INCLUDES $AIRCONV_DEFS $extra \
+    if xcrun -sdk iphoneos clang++ $COMMON_FLAGS $CXX_FLAGS $INCLUDES $INCLUDES_DIRECTX $INCLUDES_SHADERS $LLVM_INCLUDES $AIRCONV_DEFS -include "$FORMAT_COMPAT" $extra \
         -c "$src" -o "$OBJ_DIR/$name.o" 2>"$OBJ_DIR/$name.err"; then
         echo "OK"; SUCCEEDED=$((SUCCEEDED+1))
     else
