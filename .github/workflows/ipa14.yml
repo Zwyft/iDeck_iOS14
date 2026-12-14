@@ -644,21 +644,47 @@ jobs:
           xcodebuild -version
       - name: Restore the LLVM build trees
         id: cache
-        uses: actions/cache@v4
+        # These trees are large and the download has been cut short on this
+        # pool: the step then failed and took the job with it, though the
+        # source was fine. A missed or partial restore is not a job failure;
+        # the build step below covers it. The save is a step of its own for
+        # the same reason.
+        continue-on-error: true
+        uses: actions/cache/restore@v4
         with:
           path: |
             toolchains/llvm-project
             toolchains/llvm-host-build
             toolchains/llvm-ios-build
           key: llvm-ios-${{ env.LLVM_COMMIT }}-${{ env.MADEIRA_IOS_MIN }}-v1
+      - name: Check the restored trees are complete
+        id: trees
+        # cache-hit says only that the cache holds the key, not that the
+        # download finished: a cut-short restore leaves empty folders, and a
+        # half tree then fails at the configure step. Test the parts LLVM
+        # needs and drop what is left when they are missing.
+        run: |
+          want=(toolchains/llvm-host-build/bin/llvm-tblgen toolchains/llvm-ios-build/CMakeCache.txt)
+          ok=true
+          for f in "${want[@]}"; do
+            [ -e "$f" ] || ok=false
+          done
+          if [ "$ok" = true ] && ls toolchains/llvm-ios-build/lib/*.a >/dev/null 2>&1; then
+            echo "complete=true" >> "$GITHUB_OUTPUT"
+            echo "the restored trees are complete"
+          else
+            echo "complete=false" >> "$GITHUB_OUTPUT"
+            echo "the restored trees are missing or incomplete: LLVM is built in this job"
+            rm -rf toolchains/llvm-project toolchains/llvm-host-build toolchains/llvm-ios-build
+          fi
       - name: Build LLVM for iOS at 14.4
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.trees.outputs.complete != 'true'
         # Hours on this runner. The cache makes the next run start here.
         run: bash build/llvm-ios/build.sh
       - name: Fetch the LLVM headers when the cache has none
         # build/dxmt-ios compiles airconv against llvm/IR/*.h and friends from
         # the source tree, but the cache keeps the two build trees only.
-        if: steps.cache.outputs.cache-hit == 'true'
+        if: steps.trees.outputs.complete == 'true'
         run: |
           if [ -d toolchains/llvm-project/llvm/include ]; then
             du -sh toolchains/llvm-project/llvm/include
@@ -730,6 +756,18 @@ jobs:
         run: |
           du -sh toolchains/llvm-project toolchains/llvm-host-build toolchains/llvm-ios-build
           rm -rf toolchains/llvm-project
+      - name: Save the LLVM build trees
+        # Only after a build, and only the two build trees: the source clone is
+        # deleted just above and a missing path would cancel the whole save.
+        # A failed upload must not fail the job either.
+        if: steps.trees.outputs.complete != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            toolchains/llvm-host-build
+            toolchains/llvm-ios-build
+          key: llvm-ios-${{ env.LLVM_COMMIT }}-${{ env.MADEIRA_IOS_MIN }}-v1
 
   app:
     needs: [native, pefarm, dxmt]
