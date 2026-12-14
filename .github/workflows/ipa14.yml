@@ -417,6 +417,23 @@ jobs:
                    FEX/build-ios/include/FEXCore/Config/ConfigOptions.inl; do
             [ -f "$f" ] || { echo "missing: $f"; missing=1; }
           done
+          # Each name below is a -l flag in the app's link line. If one is
+          # missing, the link fails; name them here so this job fails first.
+          for f in app/Madeira/libntdll_unix.a \
+                   app/Madeira/libwineserver.a \
+                   app/Madeira/libwin32u_unix.a \
+                   app/Madeira/libmadeira_rppairing.a \
+                   app/Madeira/libgnutls.a \
+                   app/Madeira/libhogweed.a \
+                   app/Madeira/libnettle.a \
+                   app/Madeira/libgmp.a \
+                   app/Madeira/libavformat.a \
+                   app/Madeira/libavcodec.a \
+                   app/Madeira/libswresample.a \
+                   app/Madeira/libavutil.a
+          do
+            [ -f "$f" ] || { echo "missing: $f"; missing=1; }
+          done
           exit $missing
       - name: Package the native inputs
         run: |

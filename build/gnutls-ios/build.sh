@@ -106,6 +106,15 @@ if [ ! -f "$OBJ_DIR/gnutls.done" ]; then
     make install >> "$OBJ_DIR/gnutls-make.log" 2>&1
     touch "$OBJ_DIR/gnutls.done"
 fi
+# The app target links these four from app/Madeira/ (ignored, like
+# libntdll_unix.a). Copy them here, so a local build and CI both make the
+# files the Xcode project names.
+APP_DIR="$REPO_ROOT/app/Madeira"
+for lib in libgmp libnettle libhogweed libgnutls; do
+    cp "$PREFIX/lib/$lib.a" "$APP_DIR/$lib.a"
+done
+ls -la "$APP_DIR"/lib{gmp,nettle,hogweed,gnutls}.a
+
 echo "GnuTLS ok"
 
 echo
