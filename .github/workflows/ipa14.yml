@@ -711,15 +711,9 @@ jobs:
     # A part that waits too long for a machine is cancelled, so a run that only
     # assembles an earlier run's artifacts must not wait for these results.
     if: ${{ always() && (inputs.parts_run_id != '' || (needs.native.result == 'success' && needs.pefarm.result == 'success' && needs.dxmt.result == 'success')) }}
-    # Two Apple-silicon labels: GitHub's Mac pool is short of machines, and one
-    # label can refuse a job for an hour while the other gives one at once. The
-    # job only runs Xcode and links ready-made archives, so either label works,
-    # and the first to finish uploads its own copy of the IPA.
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-26, macos-15]
-    runs-on: ${{ matrix.runner }}
+    # Intel, not Apple silicon: FEXBridge.mm compiles FEX's host headers, which
+    # need an x86_64 host. On macos-26 (arm64) that file fails to compile.
+    runs-on: macos-26-intel
     env:
       PARTS_RUN: ${{ inputs.parts_run_id != '' && inputs.parts_run_id || github.run_id }}
     timeout-minutes: 120
@@ -832,7 +826,7 @@ jobs:
           tail -60 "$RUNNER_TEMP/build.log"
           # xcodebuild's last lines list the failed commands, not the reason, so
           # print every compiler error from the log as well.
-          grep -A2 -E ': error:' "$RUNNER_TEMP/build.log" | head -80 || true
+          grep -A4 -E 'error:|fatal error' "$RUNNER_TEMP/build.log" | head -120 || true
           APP=$(find "$RUNNER_TEMP/DerivedData/Build/Products" -name 'Madeira-iPad14.app' -maxdepth 3 | head -1)
           [ -n "$APP" ] || { echo '::error::no Madeira-iPad14.app was produced'; exit 1; }
           [ -x "$APP/Madeira-iPad14" ] || { echo '::error::the app bundle has no Madeira-iPad14 binary'; exit 1; }
@@ -865,7 +859,7 @@ jobs:
       - name: Upload the IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Madeira-iPad14-unsigned-ipa-${{ matrix.runner }}
+          name: Madeira-iPad14-unsigned-ipa
           path: |
             ${{ runner.temp }}/Madeira-iPad14-unsigned.ipa
             ${{ runner.temp }}/Madeira-iPad14-unsigned.inventory.json
