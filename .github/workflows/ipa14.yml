@@ -165,30 +165,45 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/toolchains"
           tar -xJf "$name.tar.xz" -C "$GITHUB_WORKSPACE/toolchains"
           ls "$GITHUB_WORKSPACE/toolchains/$name/bin" | head -3
+      - name: Restore bison 3
+        # GNU bison takes about two minutes to build, and its download has
+        # failed twice (a stalled transfer, then a DNS timeout). Keep the
+        # result; the three jobs share this key.
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/bison
+          key: bison-${{ runner.os }}-3.8.2
       - name: Install bison 3
         # Wine's tools/wrc needs bison 3; Homebrew has no bottle here.
         run: |
           if ! bison --version 2>/dev/null | head -1 | grep -qE ' (3|[4-9]|[1-9][0-9])\.'; then
-            v=3.8.2
-            # One runner could not reach ftp.gnu.org (curl 28), so try the
-            # mirror first and retry a dropped connection.
-            ok=
-            # --max-time and --speed-limit: one runner stalled mid-download and
-            # held the job for half an hour.
-            for base in https://mirrors.kernel.org/gnu/bison https://ftp.gnu.org/gnu/bison; do
-              if curl -fsSL --connect-timeout 30 --max-time 300 \
-                   --speed-limit 20000 --speed-time 60 \
-                   -o "$RUNNER_TEMP/bison-$v.tar.gz" "$base/bison-$v.tar.gz"; then ok=1; break; fi
-            done
-            [ -n "$ok" ] || { echo "::error::could not download bison $v"; exit 1; }
-            mkdir -p "$RUNNER_TEMP/bison-src"
-            tar -xzf "$RUNNER_TEMP/bison-$v.tar.gz" -C "$RUNNER_TEMP/bison-src"
-            cd "$RUNNER_TEMP/bison-src/bison-$v"
-            ./configure --prefix="$RUNNER_TEMP/bison" > /dev/null
-            make -j"$(sysctl -n hw.ncpu)" > /dev/null
-            make install > /dev/null
-            echo "$RUNNER_TEMP/bison/bin" >> "$GITHUB_PATH"
-            export PATH="$RUNNER_TEMP/bison/bin:$PATH"
+            # Build bison 3 once and keep it in ~/.local/bison: a GNU
+            # mirror stalled once and failed DNS another time.
+            if [ ! -x "$HOME/.local/bison/bin/bison" ]; then
+              v=3.8.2
+              # One runner could not reach ftp.gnu.org (curl 28), so try the
+              # mirror first and retry a dropped connection.
+              ok=
+              # --max-time and --speed-limit: one runner stalled mid-download and
+              # held the job for half an hour.
+              for base in https://mirrors.kernel.org/gnu/bison \
+                          https://ftp.gnu.org/gnu/bison \
+                          https://mirrors.ocf.berkeley.edu/gnu/bison; do
+                if curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 \
+                       --connect-timeout 30 --max-time 120 \
+                       --speed-limit 20000 --speed-time 60 \
+                     -o "$RUNNER_TEMP/bison-$v.tar.gz" "$base/bison-$v.tar.gz"; then ok=1; break; fi
+              done
+              [ -n "$ok" ] || { echo "::error::could not download bison $v"; exit 1; }
+              mkdir -p "$RUNNER_TEMP/bison-src"
+              tar -xzf "$RUNNER_TEMP/bison-$v.tar.gz" -C "$RUNNER_TEMP/bison-src"
+              cd "$RUNNER_TEMP/bison-src/bison-$v"
+              ./configure --prefix="$HOME/.local/bison" > /dev/null
+              make -j"$(sysctl -n hw.ncpu)" > /dev/null
+              make install > /dev/null
+            fi
+            echo "$HOME/.local/bison/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.local/bison/bin:$PATH"
           fi
           bison --version | head -1
       - name: Build the arm64ec tools and the widl headers
@@ -302,6 +317,14 @@ jobs:
             wine/build-arm64ec/include
             wine/build-arm64ec/tools
           key: wine-arm64ec-${{ hashFiles('wine-sha.txt') }}
+      - name: Restore bison 3
+        # GNU bison takes about two minutes to build, and its download has
+        # failed twice (a stalled transfer, then a DNS timeout). Keep the
+        # result; the three jobs share this key.
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/bison
+          key: bison-${{ runner.os }}-3.8.2
       - name: Install the build tools that are missing
         # The runner image already carries cmake, ninja, pkg-config, autoconf
         # and flex. Two things need care:
@@ -320,29 +343,36 @@ jobs:
             brew install "$formula" || echo "::warning::brew install $formula failed"
           done
           if ! bison --version 2>/dev/null | head -1 | grep -qE ' (3|[4-9]|[1-9][0-9])\.'; then
-            # Homebrew has no bottle for this runner and builds bison from
-            # source, which took more than 15 minutes. GNU's own tarball is
-            # small and takes a few minutes.
-            v=3.8.2
-            # One runner could not reach ftp.gnu.org (curl 28), so try the
-            # mirror first and retry a dropped connection.
-            ok=
-            # --max-time and --speed-limit: one runner stalled mid-download and
-            # held the job for half an hour.
-            for base in https://mirrors.kernel.org/gnu/bison https://ftp.gnu.org/gnu/bison; do
-              if curl -fsSL --connect-timeout 30 --max-time 300 \
-                   --speed-limit 20000 --speed-time 60 \
-                   -o "$RUNNER_TEMP/bison-$v.tar.gz" "$base/bison-$v.tar.gz"; then ok=1; break; fi
-            done
-            [ -n "$ok" ] || { echo "::error::could not download bison $v"; exit 1; }
-            mkdir -p "$RUNNER_TEMP/bison-src"
-            tar -xzf "$RUNNER_TEMP/bison-$v.tar.gz" -C "$RUNNER_TEMP/bison-src"
-            cd "$RUNNER_TEMP/bison-src/bison-$v"
-            ./configure --prefix="$RUNNER_TEMP/bison" > /dev/null
-            make -j"$(sysctl -n hw.ncpu)" > /dev/null
-            make install > /dev/null
-            echo "$RUNNER_TEMP/bison/bin" >> "$GITHUB_PATH"
-            export PATH="$RUNNER_TEMP/bison/bin:$PATH"
+            # Build bison 3 once and keep it in ~/.local/bison: a GNU
+            # mirror stalled once and failed DNS another time.
+            if [ ! -x "$HOME/.local/bison/bin/bison" ]; then
+              # Homebrew has no bottle for this runner and builds bison from
+              # source, which took more than 15 minutes. GNU's own tarball is
+              # small and takes a few minutes.
+              v=3.8.2
+              # One runner could not reach ftp.gnu.org (curl 28), so try the
+              # mirror first and retry a dropped connection.
+              ok=
+              # --max-time and --speed-limit: one runner stalled mid-download and
+              # held the job for half an hour.
+              for base in https://mirrors.kernel.org/gnu/bison \
+                          https://ftp.gnu.org/gnu/bison \
+                          https://mirrors.ocf.berkeley.edu/gnu/bison; do
+                if curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 \
+                       --connect-timeout 30 --max-time 120 \
+                       --speed-limit 20000 --speed-time 60 \
+                     -o "$RUNNER_TEMP/bison-$v.tar.gz" "$base/bison-$v.tar.gz"; then ok=1; break; fi
+              done
+              [ -n "$ok" ] || { echo "::error::could not download bison $v"; exit 1; }
+              mkdir -p "$RUNNER_TEMP/bison-src"
+              tar -xzf "$RUNNER_TEMP/bison-$v.tar.gz" -C "$RUNNER_TEMP/bison-src"
+              cd "$RUNNER_TEMP/bison-src/bison-$v"
+              ./configure --prefix="$HOME/.local/bison" > /dev/null
+              make -j"$(sysctl -n hw.ncpu)" > /dev/null
+              make install > /dev/null
+            fi
+            echo "$HOME/.local/bison/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.local/bison/bin:$PATH"
           fi
           cmake --version | head -1
           ninja --version
@@ -511,31 +541,46 @@ jobs:
         with:
           path: app/Madeira/arm64ec-windows
           key: wine-pe-${{ hashFiles('submodule-shas.txt', 'build/wine-pe/**') }}
+      - name: Restore bison 3
+        # GNU bison takes about two minutes to build, and its download has
+        # failed twice (a stalled transfer, then a DNS timeout). Keep the
+        # result; the three jobs share this key.
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/bison
+          key: bison-${{ runner.os }}-3.8.2
       - name: Install bison 3
         # Wine's tools/wrc needs bison 3; Homebrew has no bottle here and took
         # more than 15 minutes to build it, so use GNU's tarball.
         run: |
           if ! bison --version 2>/dev/null | head -1 | grep -qE ' (3|[4-9]|[1-9][0-9])\.'; then
-            v=3.8.2
-            # One runner could not reach ftp.gnu.org (curl 28), so try the
-            # mirror first and retry a dropped connection.
-            ok=
-            # --max-time and --speed-limit: one runner stalled mid-download and
-            # held the job for half an hour.
-            for base in https://mirrors.kernel.org/gnu/bison https://ftp.gnu.org/gnu/bison; do
-              if curl -fsSL --connect-timeout 30 --max-time 300 \
-                   --speed-limit 20000 --speed-time 60 \
-                   -o "$RUNNER_TEMP/bison-$v.tar.gz" "$base/bison-$v.tar.gz"; then ok=1; break; fi
-            done
-            [ -n "$ok" ] || { echo "::error::could not download bison $v"; exit 1; }
-            mkdir -p "$RUNNER_TEMP/bison-src"
-            tar -xzf "$RUNNER_TEMP/bison-$v.tar.gz" -C "$RUNNER_TEMP/bison-src"
-            cd "$RUNNER_TEMP/bison-src/bison-$v"
-            ./configure --prefix="$RUNNER_TEMP/bison" > /dev/null
-            make -j"$(sysctl -n hw.ncpu)" > /dev/null
-            make install > /dev/null
-            echo "$RUNNER_TEMP/bison/bin" >> "$GITHUB_PATH"
-            export PATH="$RUNNER_TEMP/bison/bin:$PATH"
+            # Build bison 3 once and keep it in ~/.local/bison: a GNU
+            # mirror stalled once and failed DNS another time.
+            if [ ! -x "$HOME/.local/bison/bin/bison" ]; then
+              v=3.8.2
+              # One runner could not reach ftp.gnu.org (curl 28), so try the
+              # mirror first and retry a dropped connection.
+              ok=
+              # --max-time and --speed-limit: one runner stalled mid-download and
+              # held the job for half an hour.
+              for base in https://mirrors.kernel.org/gnu/bison \
+                          https://ftp.gnu.org/gnu/bison \
+                          https://mirrors.ocf.berkeley.edu/gnu/bison; do
+                if curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 \
+                       --connect-timeout 30 --max-time 120 \
+                       --speed-limit 20000 --speed-time 60 \
+                     -o "$RUNNER_TEMP/bison-$v.tar.gz" "$base/bison-$v.tar.gz"; then ok=1; break; fi
+              done
+              [ -n "$ok" ] || { echo "::error::could not download bison $v"; exit 1; }
+              mkdir -p "$RUNNER_TEMP/bison-src"
+              tar -xzf "$RUNNER_TEMP/bison-$v.tar.gz" -C "$RUNNER_TEMP/bison-src"
+              cd "$RUNNER_TEMP/bison-src/bison-$v"
+              ./configure --prefix="$HOME/.local/bison" > /dev/null
+              make -j"$(sysctl -n hw.ncpu)" > /dev/null
+              make install > /dev/null
+            fi
+            echo "$HOME/.local/bison/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.local/bison/bin:$PATH"
           fi
           bison --version | head -1
       - name: Install the pinned llvm-mingw toolchain
