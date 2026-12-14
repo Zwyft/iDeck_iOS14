@@ -818,8 +818,12 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             build > "$RUNNER_TEMP/build.log" 2>&1 || true
           tail -60 "$RUNNER_TEMP/build.log"
+          # xcodebuild's last lines list the failed commands, not the reason, so
+          # print every compiler error from the log as well.
+          grep -A2 -E ': error:' "$RUNNER_TEMP/build.log" | head -80 || true
           APP=$(find "$RUNNER_TEMP/DerivedData/Build/Products" -name 'Madeira-iPad14.app' -maxdepth 3 | head -1)
-          [ -n "$APP" ] || { echo '::error::no Madeira-iPad14.app was produced'; grep -E ': error:' "$RUNNER_TEMP/build.log" | head -40; exit 1; }
+          [ -n "$APP" ] || { echo '::error::no Madeira-iPad14.app was produced'; exit 1; }
+          [ -x "$APP/Madeira-iPad14" ] || { echo '::error::the app bundle has no Madeira-iPad14 binary'; exit 1; }
           echo "APP=$APP" >> "$GITHUB_ENV"
           du -sh "$APP"
           lipo -info "$APP/Madeira-iPad14"
