@@ -1,0 +1,147 @@
+name: iPadOS 14 IPA assemble
+
+# Builds only the app: it takes the native-libs, pe-farm and dxmt artifacts of
+# run 49237468785 and links them into Madeira-iPad14 and an unsigned IPA.
+#
+# It is separate from ipa14.yml because that workflow is dispatch-only, and a
+# workflow file that is not on the default branch cannot be dispatched: this
+# one starts on a push that touches this file. GitHub's Mac pool also kept
+# refusing ipa14.yml's app job while a plain job got a machine at once.
+on:
+  push:
+    paths:
+      - .github/workflows/ipa14-assemble.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  assemble:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Use the newest Xcode
+        run: |
+          newest=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
+          xcodebuild -version
+      - name: Fetch FEX headers
+        # The app's HEADER_SEARCH_PATHS point into the FEX source tree.
+        run: git submodule update --init --recursive FEX
+      - name: Restore the native archives
+        # Only when the parts are already built and saved by another run.
+        uses: actions/download-artifact@v4
+        with:
+          name: native-libs
+          path: ${{ runner.temp }}
+          run-id: 49237468785
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+      - name: Unpack the native archives
+        run: |
+          tar -xzf "$RUNNER_TEMP/native-libs.tar.gz" -C "$GITHUB_WORKSPACE"
+          ls app/Madeira/*.a | wc -l
+      - name: Restore the PE farm
+        # Only when the parts are already built and saved by another run.
+        uses: actions/download-artifact@v4
+        with:
+          name: pe-farm
+          path: ${{ runner.temp }}
+          run-id: 49237468785
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+      - name: Unpack the PE farm
+        run: |
+          tar -xzf "$RUNNER_TEMP/pe-farm.tar.gz" -C "$GITHUB_WORKSPACE"
+          ls app/Madeira/arm64ec-windows/*.dll | wc -l
+      - name: Restore libdxmt_combined.a
+        # Only when the parts are already built and saved by another run.
+        uses: actions/download-artifact@v4
+        with:
+          name: dxmt
+          path: app/Madeira
+          run-id: 49237468785
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+      - name: Download the Metal toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
+      - name: Supply the Microsoft x64 runtime
+        # tools/fetch-vcruntime.md: these DLLs are Microsoft's, so they are not
+        # in the repository. Extract them from the official redistributable.
+        run: |
+          brew install sevenzip || echo "::warning::brew install sevenzip failed"
+          mkdir -p app/Madeira/x86_64-vcruntime
+          curl -fsSL --retry 3 --connect-timeout 30 -o "$RUNNER_TEMP/vc_redist.x64.exe" https://aka.ms/vs/17/release/vc_redist.x64.exe
+          7zz x -y -o"$RUNNER_TEMP/vcr" "$RUNNER_TEMP/vc_redist.x64.exe" > /dev/null
+          for cab in $(find "$RUNNER_TEMP/vcr" -name '*.cab'); do
+            7zz x -y -oapp/Madeira/x86_64-vcruntime "$cab" '*.dll' > /dev/null 2>&1 || true
+          done
+          ls app/Madeira/x86_64-vcruntime/*.dll | wc -l
+      - name: Create the remaining bundle resources
+        # The Wine prefix comes from the native job's artifact. Only the two
+        # folders that need Valve's or Microsoft's files are stand-ins.
+        run: |
+          ls -lh app/Madeira/prefix-template.tar.gz
+          tar -tzf app/Madeira/prefix-template.tar.gz | head -5
+          for d in Steam64Compatibility aarch64-windows; do
+            mkdir -p "app/Madeira/$d"
+            touch "app/Madeira/$d/.keep"
+          done
+      - name: Link Madeira-iPad14
+        run: |
+          xcodebuild -project app/Madeira.xcodeproj \
+            -scheme iDeck-iPad14 \
+            -configuration Debug-iPad14 \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build > "$RUNNER_TEMP/build.log" 2>&1 || true
+          tail -60 "$RUNNER_TEMP/build.log"
+          # xcodebuild's last lines list the failed commands, not the reason, so
+          # print every compiler error from the log as well.
+          grep -A2 -E ': error:' "$RUNNER_TEMP/build.log" | head -80 || true
+          APP=$(find "$RUNNER_TEMP/DerivedData/Build/Products" -name 'Madeira-iPad14.app' -maxdepth 3 | head -1)
+          [ -n "$APP" ] || { echo '::error::no Madeira-iPad14.app was produced'; exit 1; }
+          [ -x "$APP/Madeira-iPad14" ] || { echo '::error::the app bundle has no Madeira-iPad14 binary'; exit 1; }
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          du -sh "$APP"
+          lipo -info "$APP/Madeira-iPad14"
+      - name: Check the bundle carries the prefix and the DLL farm
+        # A bundle without these installs and then cannot start a Windows
+        # program at all, so fail here instead of shipping it.
+        run: |
+          prefix="$APP/prefix-template.tar.gz"
+          [ -f "$prefix" ] || { echo "::error::the bundle has no prefix-template.tar.gz"; exit 1; }
+          for entry in system.reg user.reg; do
+            tar -tzf "$prefix" | grep -qE "(^|/)$entry$" \
+              || { echo "::error::the Wine prefix has no $entry"; exit 1; }
+          done
+          farm="$APP/arm64ec-windows"
+          [ -d "$farm" ] || { echo "::error::the bundle has no arm64ec-windows folder"; exit 1; }
+          count=$(find "$farm" -name '*.dll' | wc -l | tr -d ' ')
+          echo "arm64ec DLL count: $count"
+          for dll in ntdll.dll kernel32.dll; do
+            [ -f "$farm/$dll" ] || { echo "::error::the arm64ec DLL farm has no $dll"; exit 1; }
+          done
+
+      - name: Package the unsigned IPA
+        run: |
+          python3 tools/package-ipa.py "$APP" "$RUNNER_TEMP/Madeira-iPad14-unsigned.ipa" \
+            --entitlements app/Madeira/Madeira.entitlements
+          ls -lh "$RUNNER_TEMP/Madeira-iPad14-unsigned.ipa"
+      - name: Upload the IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Madeira-iPad14-unsigned-ipa-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/Madeira-iPad14-unsigned.ipa
+            ${{ runner.temp }}/Madeira-iPad14-unsigned.inventory.json
+          retention-days: 30
