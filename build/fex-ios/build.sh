@@ -44,5 +44,7 @@ fi
         -DENABLE_FEX_ALLOCATOR=OFF -DENABLE_ASSERTIONS=OFF -DENABLE_CLANG_THUNKS=ON -DENABLE_CCACHE=ON \
         $CACHE_ARG
 fi
-cmake --build "$B" --target FEXCore FEXCore_Base
+cmake --build "$B" --target FEXCore FEXCore_Base JemallocLibs
+# JemallocLibs holds FEXCore's allocator hooks. The app links it, and
+# FEXCore alone does not build it, so name it here.
 ls "$B/FEXCore/Source/"*.a

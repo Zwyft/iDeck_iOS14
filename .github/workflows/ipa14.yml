@@ -408,6 +408,7 @@ jobs:
         run: |
           missing=0
           for f in app/Madeira/lib*.a FEX/build-ios/FEXCore/Source/lib*.a \
+                   FEX/build-ios/FEXCore/Source/libJemallocLibs.a \
                    FEX/build-ios/External/fmt/libfmt.a \
                    FEX/build-ios/External/cephes/libcephes_128bit.a \
                    FEX/build-ios/External/xxhash/cmake_unofficial/libxxhash.a \
@@ -423,6 +424,7 @@ jobs:
             app/Madeira/*.a \
             app/Madeira/prefix-template.tar.gz \
             FEX/build-ios/FEXCore/Source/*.a \
+            FEX/build-ios/FEXCore/Source/libJemallocLibs.a \
             FEX/build-ios/External/fmt/libfmt.a \
             FEX/build-ios/External/cephes/libcephes_128bit.a \
             FEX/build-ios/External/xxhash/cmake_unofficial/libxxhash.a \
