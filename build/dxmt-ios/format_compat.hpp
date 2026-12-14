@@ -7,11 +7,13 @@
 //
 // build.sh builds staged copies of the three airconv files that call
 // std::format, puts MADEIRA_FORMAT in place of it, and leaves the pinned dxmt
-// submodule unchanged. Only those copies include this header, so no other
-// object can pick up the smaller formatter by accident.
+// submodule unchanged. The copies include this header and no other file does,
+// so no other object can pick up the smaller formatter by accident.
 //
-// The format string is a template argument, so an unsupported one is a compile
-// error, not a wrong string: exactly one "{}" and no other brace may appear.
+// The format string is a template argument, so an unsupported one stops the
+// compile instead of producing a wrong string: exactly one "{}" and no other
+// brace may appear. The check is a static_assert, not a throw, because this
+// archive is compiled with -fno-exceptions.
 #pragma once
 
 #include <string>
@@ -24,22 +26,22 @@ template <std::size_t N>
 struct format_string
 {
     char text[N] = {};
+    int placeholders = 0;
+    bool supported = false;
 
     consteval format_string( const char (&s)[N] )
     {
-        int count = 0;
-
         for (std::size_t i = 0; i < N; ++i) text[i] = s[i];
         for (std::size_t i = 0; i + 1 < N; ++i) {
-            if (text[i] == '{') {
-                if (text[i + 1] != '}') throw "only {} can appear in a format string";
-                ++count;
+            if (s[i] == '{') {
+                if (s[i + 1] != '}') return;
+                ++placeholders;
                 ++i;
-            } else if (text[i] == '}') {
-                throw "a format string cannot hold a stray }";
+            } else if (s[i] == '}') {
+                return;
             }
         }
-        if (count != 1) throw "a format string must hold exactly one {}";
+        supported = true;
     }
 };
 
@@ -49,6 +51,9 @@ format_string( const char (&)[N] ) -> format_string<N>;
 template <format_string Text, typename T>
 inline std::string format( const T &value )
 {
+    static_assert( Text.supported, "only {} can appear in a format string" );
+    static_assert( Text.placeholders == 1, "a format string must hold exactly one {}" );
+
     std::string out( Text.text );
     std::string arg;
 
@@ -61,6 +66,6 @@ inline std::string format( const T &value )
 }
 
 // std::format( becomes MADEIRA_FORMAT( in the staged sources. The macro hands
-// the literal to the template as a compile-time value, so the check above runs
+// the literal to the template as a compile-time value, so the checks above run
 // while the file compiles.
 #define MADEIRA_FORMAT( text, ... ) ::madeira::format<text>( __VA_ARGS__ )

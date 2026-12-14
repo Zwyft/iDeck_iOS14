@@ -632,7 +632,10 @@ jobs:
             || { echo "no failed object was recorded"; exit 0; }
           while read -r name; do
             echo "::group::$name"
-            head -40 "build/dxmt-ios/obj/$name.err"
+            # Only error lines and their context: the .err file starts with
+            # warnings that a failed object shares with the ones that built.
+            grep -A3 'error:' "build/dxmt-ios/obj/$name.err" \
+              || head -40 "build/dxmt-ios/obj/$name.err"
             echo "::endgroup::"
           done < build/dxmt-ios/failed.txt
 
