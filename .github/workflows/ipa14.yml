@@ -401,14 +401,19 @@ jobs:
           du -sh wine/build-macos
       - name: Show sccache statistics
         run: sccache --show-stats || true
-      - name: Check every archive the app links exists
+      - name: Check every archive and header the app needs exists
+        # FEXCore/Config/Config.h includes ConfigValues.inl and ConfigOptions.inl,
+        # which FEX's CMake build writes into its own include folder. The app
+        # compiles that header, so it must ship with the archives.
         run: |
           missing=0
           for f in app/Madeira/lib*.a FEX/build-ios/FEXCore/Source/lib*.a \
                    FEX/build-ios/External/fmt/libfmt.a \
                    FEX/build-ios/External/cephes/libcephes_128bit.a \
                    FEX/build-ios/External/xxhash/cmake_unofficial/libxxhash.a \
-                   FEX/build-ios/External/SoftFloat-3e/libsoftfloat_3e.a; do
+                   FEX/build-ios/External/SoftFloat-3e/libsoftfloat_3e.a \
+                   FEX/build-ios/include/FEXCore/Config/ConfigValues.inl \
+                   FEX/build-ios/include/FEXCore/Config/ConfigOptions.inl; do
             [ -f "$f" ] || { echo "missing: $f"; missing=1; }
           done
           exit $missing
@@ -421,7 +426,8 @@ jobs:
             FEX/build-ios/External/fmt/libfmt.a \
             FEX/build-ios/External/cephes/libcephes_128bit.a \
             FEX/build-ios/External/xxhash/cmake_unofficial/libxxhash.a \
-            FEX/build-ios/External/SoftFloat-3e/libsoftfloat_3e.a
+            FEX/build-ios/External/SoftFloat-3e/libsoftfloat_3e.a \
+            FEX/build-ios/include
           ls -lh "$RUNNER_TEMP/native-libs.tar.gz"
       - name: Upload the native archives
         uses: actions/upload-artifact@v4
