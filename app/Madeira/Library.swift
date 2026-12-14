@@ -3309,11 +3309,13 @@ struct LibraryDetail: View {
                         // the single-line field, with the line limit below.
 #if IDECK_IOS14
                         TextField("Launch arguments", text: $entry.arguments)
-#else
-                        TextField("Launch arguments", text: $entry.arguments, axis: .vertical)
-#endif
                             .font(.system(.body, design: .monospaced)).ideckLineLimit(1...4)
                             .autocorrectionDisabled().ideckTextInputAutocapitalization()
+#else
+                        TextField("Launch arguments", text: $entry.arguments, axis: .vertical)
+                            .font(.system(.body, design: .monospaced)).ideckLineLimit(1...4)
+                            .autocorrectionDisabled().ideckTextInputAutocapitalization()
+#endif
                         LaunchFlagChips(arguments: $entry.arguments)
                         // What the next start runs (ml1163: in the Wine desktop, a batch file or
                         // the services batch, what starts the program).
@@ -4642,7 +4644,8 @@ final class LibraryKeyInput: UIView, UIKeyInput {
             let button = UIButton(type: .system)
 #if IDECK_IOS14
             // `UIButton.Configuration` needs iOS 15: tint the older button instead.
-            button.backgroundColor = UIColor.tintColor.withAlphaComponent(0.15)
+            // `UIColor.tintColor` needs iOS 15 too; the button carries the same tint.
+            button.backgroundColor = (button.tintColor ?? UIColor.systemBlue).withAlphaComponent(0.15)
 #else
             button.configuration = .tinted()
 #endif
