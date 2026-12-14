@@ -79,13 +79,29 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         # Hours on this runner. The cache makes the next run start here.
         run: bash build/llvm-ios/build.sh
-      - name: Keep the LLVM cache small
-        # The source clone costs about a minute to fetch and a gigabyte in the
-        # cache; the two build trees are the part worth keeping. The cache saves
-        # after the last step, so the source must go here.
+      - name: Fetch the LLVM headers when the cache has none
+        # build/dxmt-ios compiles airconv against llvm/IR/*.h and friends from
+        # the source tree, but the cache keeps the two build trees only. A
+        # restored run therefore has no source; fetch just llvm/include at the
+        # same commit. The artifact below then carries it to the dxmt job.
+        if: steps.cache.outputs.cache-hit == 'true'
         run: |
-          du -sh toolchains/llvm-project toolchains/llvm-host-build toolchains/llvm-ios-build
-          rm -rf toolchains/llvm-project
+          if [ -d toolchains/llvm-project/llvm/include ]; then
+            du -sh toolchains/llvm-project/llvm/include
+            exit 0
+          fi
+          sha=$(curl -fsSL --retry 3 --connect-timeout 30 \
+            "https://api.github.com/repos/llvm/llvm-project/commits/$LLVM_COMMIT" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])')
+          echo "llvm-project $sha"
+          git init -q toolchains/llvm-project
+          cd toolchains/llvm-project
+          git remote add origin https://github.com/llvm/llvm-project.git
+          git config core.sparseCheckout true
+          echo 'llvm/include/' > .git/info/sparse-checkout
+          git fetch -q --depth 1 --filter=blob:none origin "$sha"
+          git checkout -q FETCH_HEAD
+          du -sh llvm/include
       - name: Check the LLVM libraries say 14.4
         run: |
           have=$(sed -n 's/^LLVM_HOST_TRIPLE:[A-Z]*=//p' toolchains/llvm-ios-build/CMakeCache.txt)
@@ -100,7 +116,16 @@ jobs:
             toolchains/llvm-ios-build/include
             toolchains/llvm-host-build/bin/llvm-tblgen
             toolchains/llvm-ios-build/lib
+            toolchains/llvm-project/llvm/include
           retention-days: 14
+      - name: Keep the LLVM cache small
+        # The source clone costs about a minute to fetch and a gigabyte in the
+        # cache; the two build trees are the part worth keeping. The cache saves
+        # after the last step, so the source must go here, after the upload
+        # that carries its headers to the dxmt job.
+        run: |
+          du -sh toolchains/llvm-project toolchains/llvm-host-build toolchains/llvm-ios-build
+          rm -rf toolchains/llvm-project
 
   # Builds wine/build-arm64ec once. The native job and the PE farm both
   # restore it from the cache, so the same hour of Wine is paid once, and the
