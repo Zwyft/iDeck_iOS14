@@ -6,8 +6,9 @@ name: iPadOS 14 IPA
 # The app links static archives that a Mac builds from the submodules; none of
 # them are in the repository. Three jobs keep each step under GitHub's six-hour
 # job limit:
-#   llvm   - LLVM for iOS (hours), cached between runs
+#   winepe - the arm64ec Wine tree for the native job and the farm
 #   native - every other archive, plus the Wine unix libs
+#   dxmt   - LLVM for iOS when the cache is cold, then DXMT's unix side
 #   app    - the Xcode link, then tools/package-ipa.py
 on:
   # Manual only. A push starts "iPadOS 14 target" (the compile check); this
@@ -29,104 +30,6 @@ env:
   HOMEBREW_NO_INSTALL_CLEANUP: "1"
 
 jobs:
-  llvm:
-    runs-on: macos-26-intel
-    timeout-minutes: 350
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-          submodules: false
-      - name: Use the newest Xcode
-        run: |
-          newest=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
-          if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
-          xcodebuild -version
-      - name: Report the cache budget
-        # GitHub keeps one repository's caches in a fixed space (10 GiB by
-        # default) and deletes the least recently used cache when it overflows,
-        # so the job that restored it starts cold. This prints the live total.
-        # Budget with every cache filled: llvm about 3 GiB (4.3 before the
-        # source clone is dropped), wine-macos under 1 (object files pruned),
-        # arm64ec headers and tools 0.2, native libraries 0.6, farm 0.3,
-        # sccache 0.1 -- about 5 GiB, so the 10 GiB limit has room.
-        continue-on-error: true
-        run: |
-          curl -s -H "Authorization: Bearer ${{ github.token }}" \
-            "https://api.github.com/repos/${{ github.repository }}/actions/caches?per_page=100" \
-            -o "$RUNNER_TEMP/caches.json"
-          python3 - "$RUNNER_TEMP/caches.json" <<'PY'
-          import json, sys
-          d = json.load(open(sys.argv[1]))
-          total = 0
-          for c in d.get('actions_caches', []):
-              total += c['size_in_bytes']
-              print('%6.2f GiB  %s' % (c['size_in_bytes'] / 2**30, c['key'][:70]))
-          print('total %.2f GiB of the 10 GiB limit' % (total / 2**30))
-          if total > 8 * 2**30:
-              print('::warning::the caches are above 8 GiB; the next save can evict one')
-          PY
-      - name: Restore the LLVM build trees
-        id: cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            toolchains/llvm-project
-            toolchains/llvm-host-build
-            toolchains/llvm-ios-build
-          key: llvm-ios-${{ env.LLVM_COMMIT }}-${{ env.MADEIRA_IOS_MIN }}-v1
-      - name: Build LLVM for iOS at 14.4
-        if: steps.cache.outputs.cache-hit != 'true'
-        # Hours on this runner. The cache makes the next run start here.
-        run: bash build/llvm-ios/build.sh
-      - name: Fetch the LLVM headers when the cache has none
-        # build/dxmt-ios compiles airconv against llvm/IR/*.h and friends from
-        # the source tree, but the cache keeps the two build trees only. A
-        # restored run therefore has no source; fetch just llvm/include at the
-        # same commit. The artifact below then carries it to the dxmt job.
-        if: steps.cache.outputs.cache-hit == 'true'
-        run: |
-          if [ -d toolchains/llvm-project/llvm/include ]; then
-            du -sh toolchains/llvm-project/llvm/include
-            exit 0
-          fi
-          sha=$(curl -fsSL --retry 3 --connect-timeout 30 \
-            "https://api.github.com/repos/llvm/llvm-project/commits/$LLVM_COMMIT" \
-            | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])')
-          echo "llvm-project $sha"
-          git init -q toolchains/llvm-project
-          cd toolchains/llvm-project
-          git remote add origin https://github.com/llvm/llvm-project.git
-          git config core.sparseCheckout true
-          echo 'llvm/include/' > .git/info/sparse-checkout
-          git fetch -q --depth 1 --filter=blob:none origin "$sha"
-          git checkout -q FETCH_HEAD
-          du -sh llvm/include
-      - name: Check the LLVM libraries say 14.4
-        run: |
-          have=$(sed -n 's/^LLVM_HOST_TRIPLE:[A-Z]*=//p' toolchains/llvm-ios-build/CMakeCache.txt)
-          echo "LLVM_HOST_TRIPLE=$have"
-          [ "$have" = "arm64-apple-ios14.4" ] || { echo "::error::LLVM is not built for 14.4"; exit 1; }
-          ls toolchains/llvm-ios-build/lib/*.a | wc -l
-      - name: Upload the LLVM libraries
-        uses: actions/upload-artifact@v4
-        with:
-          name: llvm-ios
-          path: |
-            toolchains/llvm-ios-build/include
-            toolchains/llvm-host-build/bin/llvm-tblgen
-            toolchains/llvm-ios-build/lib
-            toolchains/llvm-project/llvm/include
-          retention-days: 14
-      - name: Keep the LLVM cache small
-        # The source clone costs about a minute to fetch and a gigabyte in the
-        # cache; the two build trees are the part worth keeping. The cache saves
-        # after the last step, so the source must go here, after the upload
-        # that carries its headers to the dxmt job.
-        run: |
-          du -sh toolchains/llvm-project toolchains/llvm-host-build toolchains/llvm-ios-build
-          rm -rf toolchains/llvm-project
-
   # Builds wine/build-arm64ec once. The native job and the PE farm both
   # restore it from the cache, so the same hour of Wine is paid once, and the
   # farm keeps going when the native job fails early.
@@ -680,9 +583,11 @@ jobs:
           retention-days: 14
 
   dxmt:
-    needs: llvm
+    # The LLVM restore lives here: as a separate job it twice waited more than
+    # fifteen minutes for an Intel runner and was cancelled, and this job is the
+    # only consumer of the archive that job uploaded.
     runs-on: macos-26-intel
-    timeout-minutes: 120
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -693,17 +598,49 @@ jobs:
           newest=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
           xcodebuild -version
+      - name: Restore the LLVM build trees
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            toolchains/llvm-project
+            toolchains/llvm-host-build
+            toolchains/llvm-ios-build
+          key: llvm-ios-${{ env.LLVM_COMMIT }}-${{ env.MADEIRA_IOS_MIN }}-v1
+      - name: Build LLVM for iOS at 14.4
+        if: steps.cache.outputs.cache-hit != 'true'
+        # Hours on this runner. The cache makes the next run start here.
+        run: bash build/llvm-ios/build.sh
+      - name: Fetch the LLVM headers when the cache has none
+        # build/dxmt-ios compiles airconv against llvm/IR/*.h and friends from
+        # the source tree, but the cache keeps the two build trees only.
+        if: steps.cache.outputs.cache-hit == 'true'
+        run: |
+          if [ -d toolchains/llvm-project/llvm/include ]; then
+            du -sh toolchains/llvm-project/llvm/include
+            exit 0
+          fi
+          sha=$(curl -fsSL --retry 3 --connect-timeout 30             "https://api.github.com/repos/llvm/llvm-project/commits/$LLVM_COMMIT"             | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])')
+          echo "llvm-project $sha"
+          git init -q toolchains/llvm-project
+          cd toolchains/llvm-project
+          git remote add origin https://github.com/llvm/llvm-project.git
+          git config core.sparseCheckout true
+          echo 'llvm/include/' > .git/info/sparse-checkout
+          git fetch -q --depth 1 --filter=blob:none origin "$sha"
+          git checkout -q FETCH_HEAD
+          du -sh llvm/include
+      - name: Check the LLVM libraries say 14.4
+        run: |
+          have=$(sed -n 's/^LLVM_HOST_TRIPLE:[A-Z]*=//p' toolchains/llvm-ios-build/CMakeCache.txt)
+          echo "LLVM_HOST_TRIPLE=$have"
+          [ "$have" = "arm64-apple-ios14.4" ] || { echo "::error::LLVM is not built for 14.4"; exit 1; }
+          ls toolchains/llvm-ios-build/lib/*.a | wc -l
       - name: Download the Metal toolchain
         # build/dxmt-ios compiles three Metal shaders with the macOS compiler.
         run: xcodebuild -downloadComponent MetalToolchain
       - name: Fetch DXMT
         run: git submodule update --init --recursive dxmt
-      - name: Restore the LLVM libraries
-        # The artifact keeps the workspace-relative paths under toolchains/.
-        uses: actions/download-artifact@v4
-        with:
-          name: llvm-ios
-          path: toolchains
       - name: Build DXMT's unix side at 14.4
         # The Metal Shader Converter package is not redistributable, so the
         # D3D12 conversion service cannot be built here; the app then runs
@@ -742,6 +679,13 @@ jobs:
           name: dxmt
           path: app/Madeira/libdxmt_combined.a
           retention-days: 14
+      - name: Keep the LLVM cache small
+        # The source clone costs about a minute to fetch and a gigabyte in the
+        # cache; the two build trees are the part worth keeping. The cache saves
+        # after the last step, so the source goes here.
+        run: |
+          du -sh toolchains/llvm-project toolchains/llvm-host-build toolchains/llvm-ios-build
+          rm -rf toolchains/llvm-project
 
   app:
     needs: [native, pefarm, dxmt]
