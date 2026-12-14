@@ -222,8 +222,19 @@ echo "=== Renaming colliding symbols in every .o (objcopy sweep) ==="
 # we know collide with win32u-unix, repackage. Affects definitions AND
 # references uniformly, so cross-file calls inside wineserver still
 # resolve. Externals (win32u, etc.) only see the ws_-prefixed names.
-OBJCOPY=$(command -v llvm-objcopy || echo /opt/homebrew/opt/llvm/bin/llvm-objcopy)
-[ -x "$OBJCOPY" ] || OBJCOPY=/opt/homebrew/Cellar/llvm/22.1.0/bin/llvm-objcopy
+# llvm-objcopy renames the symbols that collide with win32u, and macOS ships
+# none. Take the installed LLVM first; the llvm-mingw toolchain the app
+# already downloads carries one, which is what a CI runner has.
+OBJCOPY=${OBJCOPY:-}
+if [ -z "$OBJCOPY" ]; then OBJCOPY=$(command -v llvm-objcopy 2>/dev/null || true); fi
+if [ -z "$OBJCOPY" ] || [ ! -x "$OBJCOPY" ]; then
+    OBJCOPY="$REPO_ROOT/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin/llvm-objcopy"
+fi
+if [ ! -x "$OBJCOPY" ]; then
+    OBJCOPY="$(brew --prefix llvm 2>/dev/null || echo /usr/local/opt/llvm)/bin/llvm-objcopy"
+fi
+[ -x "$OBJCOPY" ] || { echo "error: no llvm-objcopy (install LLVM or the llvm-mingw toolchain)" >&2; exit 1; }
+echo "llvm-objcopy: $OBJCOPY"
 COLLISIONS=(
     alloc_user_handle free_user_handle get_virtual_screen_rect
     destroy_thread_windows get_window_thread is_desktop_class

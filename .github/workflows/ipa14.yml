@@ -420,10 +420,11 @@ jobs:
           # append it so the macOS tools stay first on PATH.
           export PATH="$PATH:$GITHUB_WORKSPACE/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin"
           x86_64-w64-mingw32-clang --version | head -1
-          # The Wine fork writes three spin hints as raw ARM asm with no arch
-          # guard, and this build assembles them for x86_64. Give them the
-          # x86_64 form; the app's iOS ntdll keeps the ARM instructions.
-          python3 build/wine-host/patch-spin-hints.py
+          # The fork's iOS code does not compile as x86_64 host Wine: three
+          # spin hints are raw ARM asm, and ios_avail_phys() exists only in the
+          # app's ntdll. The script makes both host-safe; the iOS build keeps
+          # them as before.
+          python3 build/wine-host/patch-wine.py
           mkdir -p wine/build-macos
           cd wine/build-macos
           # --enable-archs=x86_64: the default wants a 32-bit build too, and this
