@@ -6,6 +6,17 @@ REPO_ROOT="$(cd "$BUILD_DIR/../.." && pwd)"
 WINE_SRC="$REPO_ROOT/wine"
 WINE_BUILD="$WINE_SRC/build-macos"
 SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+
+# Xcode 27 adds ri_page_wait_time_mach to rusage_info_v6; the older iPhoneOS
+# SDK has no such member and the [xp] diagnostic reads it. Probe the field
+# once and tell server_ios.c, which then prints 0 for that column.
+RUSAGE_PAGE_WAIT_FLAG=
+if echo '#include <sys/resource.h>
+int probe(struct rusage_info_v6 *r) { return (int)r->ri_page_wait_time_mach; }' |
+    xcrun -sdk iphoneos clang -arch arm64 -isysroot "$SDK" \
+    -miphoneos-version-min=${MADEIRA_IOS_MIN:-17.0} -x c -c -o /dev/null - 2>/dev/null; then
+    RUSAGE_PAGE_WAIT_FLAG=-DHAVE_RI_PAGE_WAIT_TIME_MACH=1
+fi
 OBJ_DIR="$BUILD_DIR/obj"
 APP_LIB="$REPO_ROOT/app/Madeira/libntdll_unix.a"
 
@@ -23,7 +34,7 @@ compile_one() {
     if xcrun -sdk iphoneos clang \
         -arch arm64 -isysroot "$SDK" -miphoneos-version-min=${MADEIRA_IOS_MIN:-17.0} \
         -O2 -fPIC -fvisibility=hidden -fno-stack-protector -fno-strict-aliasing \
-        -Wno-implicit-function-declaration -Wno-int-conversion \
+        -Wno-implicit-function-declaration -Wno-int-conversion $RUSAGE_PAGE_WAIT_FLAG \
         -include "$WINE_BUILD/include/config.h" \
         -include "$BUILD_DIR/shims/wine_ios_exit.h" \
         -I"$BUILD_DIR/shims" -I"$BUILD_DIR/../madsync" -DHAVE_LINUX_NTSYNC_H=1 \
@@ -61,7 +72,7 @@ compile_unixlib() {
     if xcrun -sdk iphoneos clang \
         -arch arm64 -isysroot "$SDK" -miphoneos-version-min=${MADEIRA_IOS_MIN:-17.0} \
         -O2 -fPIC -fvisibility=hidden -fno-stack-protector -fno-strict-aliasing \
-        -Wno-implicit-function-declaration -Wno-int-conversion \
+        -Wno-implicit-function-declaration -Wno-int-conversion $RUSAGE_PAGE_WAIT_FLAG \
         -include "$WINE_BUILD/include/config.h" \
         -include "$BUILD_DIR/shims/wine_ios_exit.h" \
         -I"$BUILD_DIR/shims" -I"$BUILD_DIR/../madsync" -DHAVE_LINUX_NTSYNC_H=1 \
