@@ -706,9 +706,15 @@ jobs:
     # A part that waits too long for a machine is cancelled, so a run that only
     # assembles an earlier run's artifacts must not wait for these results.
     if: ${{ always() && (inputs.parts_run_id != '' || (needs.native.result == 'success' && needs.pefarm.result == 'success' && needs.dxmt.result == 'success')) }}
-    # Apple silicon: this job only runs Xcode and links ready-made archives, and
-    # GitHub has many more of these machines than the Intel ones.
-    runs-on: macos-26
+    # Two Apple-silicon labels: GitHub's Mac pool is short of machines, and one
+    # label can refuse a job for an hour while the other gives one at once. The
+    # job only runs Xcode and links ready-made archives, so either label works,
+    # and the first to finish uploads its own copy of the IPA.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15]
+    runs-on: ${{ matrix.runner }}
     env:
       PARTS_RUN: ${{ inputs.parts_run_id != '' && inputs.parts_run_id || github.run_id }}
     timeout-minutes: 120
@@ -726,6 +732,15 @@ jobs:
         # The app's HEADER_SEARCH_PATHS point into the FEX source tree.
         run: git submodule update --init --recursive FEX
       - name: Restore the native archives
+        # The normal path: the artifacts of this run, as before.
+        if: ${{ inputs.parts_run_id == '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: native-libs
+          path: ${{ runner.temp }}
+      - name: Restore the native archives from an earlier run
+        # Only when the parts are already built and saved by another run.
+        if: ${{ inputs.parts_run_id != '' }}
         uses: actions/download-artifact@v4
         with:
           name: native-libs
@@ -738,6 +753,15 @@ jobs:
           tar -xzf "$RUNNER_TEMP/native-libs.tar.gz" -C "$GITHUB_WORKSPACE"
           ls app/Madeira/*.a | wc -l
       - name: Restore the PE farm
+        # The normal path: the artifacts of this run, as before.
+        if: ${{ inputs.parts_run_id == '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: pe-farm
+          path: ${{ runner.temp }}
+      - name: Restore the PE farm from an earlier run
+        # Only when the parts are already built and saved by another run.
+        if: ${{ inputs.parts_run_id != '' }}
         uses: actions/download-artifact@v4
         with:
           name: pe-farm
@@ -750,6 +774,15 @@ jobs:
           tar -xzf "$RUNNER_TEMP/pe-farm.tar.gz" -C "$GITHUB_WORKSPACE"
           ls app/Madeira/arm64ec-windows/*.dll | wc -l
       - name: Restore libdxmt_combined.a
+        # The normal path: the artifacts of this run, as before.
+        if: ${{ inputs.parts_run_id == '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: dxmt
+          path: app/Madeira
+      - name: Restore libdxmt_combined.a from an earlier run
+        # Only when the parts are already built and saved by another run.
+        if: ${{ inputs.parts_run_id != '' }}
         uses: actions/download-artifact@v4
         with:
           name: dxmt
@@ -827,7 +860,7 @@ jobs:
       - name: Upload the IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Madeira-iPad14-unsigned-ipa
+          name: Madeira-iPad14-unsigned-ipa-${{ matrix.runner }}
           path: |
             ${{ runner.temp }}/Madeira-iPad14-unsigned.ipa
             ${{ runner.temp }}/Madeira-iPad14-unsigned.inventory.json
