@@ -144,7 +144,27 @@ fi
 
 # The DLL file targets, not dlls/<name>/all: that would also build a module's
 # unix side (winegstreamer's needs GStreamer, see build-ntdll.sh).
-make -C "$B" -j"$JOBS" "${targets[@]}"
+# -k builds the other modules after one fails, so the log names every
+# failure. The output also goes to a file, so the workflow step "Show the
+# farm compile errors" can print the error lines of the failed modules.
+LOG="$R/build/wine-pe/farm-build.log"
+FAILED="$R/build/wine-pe/failed.txt"
+mkdir -p "$(dirname "$LOG")"
+rm -f "$FAILED"
+set +e
+set -o pipefail
+make -k -C "$B" -j"$JOBS" "${targets[@]}" 2>&1 | tee "$LOG"
+rc=$?
+set +o pipefail
+set -e
+if [ "$rc" != 0 ]; then
+    # make prints "*** [Makefile:N: dlls/<module>/...] Error 1" for each one.
+    grep -E '\*\*\*' "$LOG" | grep -oE 'dlls/[^/ ]+/' \
+        | sed -e 's|^dlls/||' -e 's|/$||' | sort -u > "$FAILED"
+    echo "::error::make failed; modules: $(tr '\n' ' ' < "$FAILED")"
+    exit "$rc"
+fi
+
 
 mkdir -p "$DEST"
 for t in "${targets[@]}"; do

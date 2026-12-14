@@ -624,6 +624,34 @@ jobs:
           for dll in ntdll.dll kernel32.dll; do
             [ -s "app/Madeira/arm64ec-windows/$dll" ] || { echo "::error::$dll was not built"; exit 1; }
           done
+      - name: Show the farm compile errors
+        # build-modules.sh keeps make's output in build/wine-pe/farm-build.log
+        # and lists the modules that failed in build/wine-pe/failed.txt. A
+        # warning is not a failure, so print the error lines only.
+        if: failure()
+        run: |
+          log=build/wine-pe/farm-build.log
+          [ -s build/wine-pe/failed.txt ] \
+            || { echo "no failed module was recorded"; exit 0; }
+          while read -r m; do
+            echo "::group::$m"
+            # A compile error carries the module path and "error:". A link
+            # error only shows in the "Error 1" line that make prints.
+            if grep -q -E "dlls/$m/[^ ]*: (fatal )?error:" "$log"; then
+              grep -A3 -E "dlls/$m/[^ ]*: (fatal )?error:" "$log" | head -60
+            elif grep -q -E "\*\*\* \[.*dlls/$m/" "$log"; then
+              grep -A3 -E "\*\*\* \[.*dlls/$m/" "$log" | head -40
+            else
+              echo "no error line names $m"
+            fi
+            echo "::endgroup::"
+          done < build/wine-pe/failed.txt
+          # A link error looks like "lld: error: undefined symbol: ..." and names
+          # no module, so print those lines as well.
+          echo "::group::errors without a module path"
+          grep -E '^[A-Za-z0-9_.-]+: (fatal )?error:' "$log" | head -40 || true
+          echo "::endgroup::"
+
       - name: Package the farm
         run: |
           tar -czf "$RUNNER_TEMP/pe-farm.tar.gz" app/Madeira/arm64ec-windows
