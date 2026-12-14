@@ -206,6 +206,19 @@ echo "Results: $SUCCEEDED succeeded, $FAILED failed"
 if [ -n "$FAILED_FILES" ]; then
     echo "Failed:$FAILED_FILES"
 fi
+if [ "$FAILED" != 0 ]; then
+    # Each compile writes its stderr to obj/<name>.err. Print only the
+    # objects that failed, with the lines after each error, so the log
+    # holds the reason and not the warnings of the ones that built.
+    for name in $FAILED_FILES; do
+        echo ""
+        echo "--- $name ---"
+        grep -A3 'error:' "$OBJ_DIR/$name.err" || head -40 "$OBJ_DIR/$name.err"
+    done
+    echo ""
+    echo "(not linking: the errors are in $OBJ_DIR/<name>.err)"
+    exit 1
+fi
 
 echo ""
 echo "=== Building libntdll_unix.a ==="

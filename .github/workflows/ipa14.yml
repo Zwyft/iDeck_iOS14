@@ -436,10 +436,15 @@ jobs:
           if [ -f .build-complete ]; then
             echo "the host Wine tree was restored from the cache"
           else
-            make -j"$(sysctl -n hw.ncpu)" || echo "::warning::Wine host make did not finish; headers may be missing"
-            [ -x wine ] && touch .build-complete
+            # -k: the host winegstreamer unix side needs GStreamer's headers,
+            # which this runner has not got and the prefix snapshot does not
+            # use (it only runs wineboot), so keep building the rest.
+            make -k -j"$(sysctl -n hw.ncpu)" \
+              || echo "::warning::the host make reported errors (the winegstreamer unix side needs GStreamer)"
+            [ -x wine ] || { echo "::error::the host Wine binary was not built"; exit 1; }
+            touch .build-complete
           fi
-          ls wine tools/winebuild/winebuild
+          ls wine server/wineserver tools/winebuild/winebuild
       - name: Check the arm64ec Wine headers
         # dwrite_freetype_ios.c includes dwrite.h/dwrite_3.h from this tree.
         run: |
