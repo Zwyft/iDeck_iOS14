@@ -622,6 +622,21 @@ jobs:
         env:
           MADEIRA_ALLOW_NO_D3D12: "1"
         run: bash build/dxmt-ios/build.sh
+      - name: Show the DXMT compile errors
+        # build/dxmt-ios/build.sh sends each compiler's stderr to
+        # build/dxmt-ios/obj/<name>.err, so a failing job shows no reason.
+        if: failure()
+        run: |
+          found=0
+          for f in build/dxmt-ios/obj/*.err; do
+            [ -s "$f" ] || continue
+            found=1
+            echo "::group::$f"
+            head -40 "$f"
+            echo "::endgroup::"
+          done
+          [ "$found" = 1 ] || echo "no .err file has content"
+
       - name: Merge libdxmt_combined.a
         # build/dxmt-ios only refreshes an existing combined archive; the app
         # links it, so make it here (build/dxmt-ios/README.md, "Unix side").
