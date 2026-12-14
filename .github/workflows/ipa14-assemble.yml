@@ -11,6 +11,12 @@ on:
   push:
     paths:
       - .github/workflows/ipa14-assemble.yml
+# A new push cancels the run that is still waiting, so only one job ever waits
+# for a machine: the Mac pool is short and a job that waits fifteen minutes is
+# cancelled before it starts.
+concurrency:
+  group: assemble-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
   actions: read
@@ -22,6 +28,9 @@ jobs:
         runner: [macos-26, macos-15]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    env:
+      # Bumped by the retry loop: a change to this file starts a new run.
+      ASSEMBLE_TRY: "4"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
