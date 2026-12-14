@@ -706,7 +706,9 @@ jobs:
     # A part that waits too long for a machine is cancelled, so a run that only
     # assembles an earlier run's artifacts must not wait for these results.
     if: ${{ always() && (inputs.parts_run_id != '' || (needs.native.result == 'success' && needs.pefarm.result == 'success' && needs.dxmt.result == 'success')) }}
-    runs-on: macos-26-intel
+    # Apple silicon: this job only runs Xcode and links ready-made archives, and
+    # GitHub has many more of these machines than the Intel ones.
+    runs-on: macos-26
     env:
       PARTS_RUN: ${{ inputs.parts_run_id != '' && inputs.parts_run_id || github.run_id }}
     timeout-minutes: 120
