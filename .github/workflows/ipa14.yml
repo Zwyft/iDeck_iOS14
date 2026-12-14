@@ -3,6 +3,11 @@ name: iPadOS 14 IPA
 # Builds the whole native chain at 14.4, links Madeira-iPad14 and uploads an
 # unsigned IPA that a Mac (or Sideloadly) can re-sign and install.
 #
+# This is the only place the app is built. Dispatch it from the Actions page
+# (iPadOS 14 IPA, Run workflow) and leave parts_run_id empty for a full build,
+# or give it the id of a run whose native-libs, pe-farm and dxmt artifacts are
+# saved to build only the app.
+#
 # The app links static archives that a Mac builds from the submodules; none of
 # them are in the repository. Three jobs keep each step under GitHub's six-hour
 # job limit:
