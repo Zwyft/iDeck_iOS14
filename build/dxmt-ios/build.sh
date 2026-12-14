@@ -22,7 +22,7 @@ mkdir -p "$OBJ_DIR"
 FORMAT_COMPAT="$BUILD_DIR/format_compat.hpp"
 FORMAT_PATCHED=
 for f in "$DXMT_SRC/airconv/dxbc_converter_gs.cpp" "$DXMT_SRC/airconv/dxbc_signature.cpp" "$DXMT_SRC/airconv/nt/air_builder.cpp"; do
-    sed -i.bak -e 's/std::format(/madeira::format(/g' -e '/^#include <format>/d' "$f"
+    sed -i.bak -e 's/std::format(/madeira::format(/g' "$f"
     FORMAT_PATCHED="$FORMAT_PATCHED $f"
 done
 restore_format_sources() {

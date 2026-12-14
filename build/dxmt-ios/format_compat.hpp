@@ -5,21 +5,37 @@
 //
 //   error: 'to_chars' is unavailable: introduced in iOS 16.3
 //
-// airconv uses std::format only to put one integer into "{}". build.sh replaces
-// std::format( with madeira::format( in the three files that do, and restores
-// them when it exits, so the pinned dxmt submodule stays unchanged.
+// airconv uses std::format only to put one value into "{}", an integer or a
+// short name. build.sh replaces std::format( with madeira::format( in the three
+// files that do, and restores them when it exits, so the pinned dxmt submodule
+// stays unchanged.
 #pragma once
 
 #include <string>
 
 namespace madeira
 {
-template <typename T>
-inline std::string format( const char *text, T value )
+inline std::string format( const char *text )
+{
+    return text;
+}
+
+inline std::string replace_placeholder( const char *text, const std::string &value )
 {
     std::string out( text );
     const std::string::size_type pos = out.find( "{}" );
-    if (pos != std::string::npos) out.replace( pos, 2, std::to_string( +value ) );
+    if (pos != std::string::npos) out.replace( pos, 2, value );
     return out;
+}
+
+inline std::string format( const char *text, const char *value )
+{
+    return replace_placeholder( text, value );
+}
+
+template <typename T>
+inline std::string format( const char *text, T value )
+{
+    return replace_placeholder( text, std::to_string( +value ) );
 }
 }
