@@ -14,8 +14,18 @@ on:
   # Manual only. A push starts "iPadOS 14 target" (the compile check); this
   # workflow takes hours and starts from the Actions page: Run workflow.
   workflow_dispatch:
+    inputs:
+      parts_run_id:
+        # Leave empty to build every part and then the app in this run. Set it
+        # to an earlier run id to skip the parts and only assemble their saved
+        # artifacts into the IPA: GitHub gives out few Mac machines, and a part
+        # that waits fifteen minutes in the queue is cancelled.
+        description: "Run id that holds the native-libs, pe-farm and dxmt artifacts"
+        required: false
+        default: ""
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: ipa14-${{ github.ref }}
   cancel-in-progress: true
@@ -34,6 +44,7 @@ jobs:
   # restore it from the cache, so the same hour of Wine is paid once, and the
   # farm keeps going when the native job fails early.
   winepe:
+    if: ${{ inputs.parts_run_id == '' }}
     runs-on: macos-26-intel
     timeout-minutes: 200
     steps:
@@ -140,6 +151,7 @@ jobs:
           done
 
   native:
+    if: ${{ inputs.parts_run_id == '' }}
     needs: winepe
     # Nothing here needs LLVM: it runs next to the LLVM job so a mistake in the
     # cheap steps shows up in minutes, not after the hours-long LLVM build.
@@ -417,6 +429,7 @@ jobs:
   # 350-minute limit before the farm existed, and a job that stops at the limit
   # leaves a half-built farm that the next run cannot reuse.
   pefarm:
+    if: ${{ inputs.parts_run_id == '' }}
     needs: winepe
     runs-on: macos-26-intel
     timeout-minutes: 330
@@ -583,6 +596,7 @@ jobs:
           retention-days: 14
 
   dxmt:
+    if: ${{ inputs.parts_run_id == '' }}
     # The LLVM restore lives here: as a separate job it twice waited more than
     # fifteen minutes for an Intel runner and was cancelled, and this job is the
     # only consumer of the archive that job uploaded.
@@ -689,7 +703,12 @@ jobs:
 
   app:
     needs: [native, pefarm, dxmt]
+    # A part that waits too long for a machine is cancelled, so a run that only
+    # assembles an earlier run's artifacts must not wait for these results.
+    if: ${{ always() && (inputs.parts_run_id != '' || (needs.native.result == 'success' && needs.pefarm.result == 'success' && needs.dxmt.result == 'success')) }}
     runs-on: macos-26-intel
+    env:
+      PARTS_RUN: ${{ inputs.parts_run_id != '' && inputs.parts_run_id || github.run_id }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -709,6 +728,9 @@ jobs:
         with:
           name: native-libs
           path: ${{ runner.temp }}
+          run-id: ${{ env.PARTS_RUN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
       - name: Unpack the native archives
         run: |
           tar -xzf "$RUNNER_TEMP/native-libs.tar.gz" -C "$GITHUB_WORKSPACE"
@@ -718,6 +740,9 @@ jobs:
         with:
           name: pe-farm
           path: ${{ runner.temp }}
+          run-id: ${{ env.PARTS_RUN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
       - name: Unpack the PE farm
         run: |
           tar -xzf "$RUNNER_TEMP/pe-farm.tar.gz" -C "$GITHUB_WORKSPACE"
@@ -727,6 +752,9 @@ jobs:
         with:
           name: dxmt
           path: app/Madeira
+          run-id: ${{ env.PARTS_RUN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
       - name: Download the Metal toolchain
         run: xcodebuild -downloadComponent MetalToolchain
       - name: Supply the Microsoft x64 runtime
