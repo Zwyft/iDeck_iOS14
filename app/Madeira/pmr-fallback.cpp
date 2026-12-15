@@ -2,9 +2,9 @@
 // libc++ gained them in later releases). FEXCore's fextl memory resources
 // derive from std::pmr::memory_resource, so their destructors and RTTI need
 // the base class's out-of-line destructor and typeinfo. Defining the
-// destructor here emits both, and the object is added to the app's archive
-// by the workflow's app job. On a system libc++ that has these symbols the
-// app's own copy is still the one its own references bind to.
+// destructor here emits both. This file is compiled as part of the app
+// target, so the linker resolves the app's own references to these
+// definitions instead of importing them from libc++.
 #include <memory_resource>
 
 namespace std {

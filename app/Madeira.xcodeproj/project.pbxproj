@@ -293,6 +293,7 @@
 		C110108B /* SwiftUICompat14.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200004 /* SwiftUICompat14.swift */; };
 		C1100006 /* NetworkCompat.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200006 /* NetworkCompat.swift */; };
 		C110108D /* NetworkCompat.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200006 /* NetworkCompat.swift */; };
+		C110108E /* pmr-fallback.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A2000F30 /* pmr-fallback.cpp */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -492,6 +493,7 @@
 		C1200005 /* UICompat14.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Compat14/UICompat14.swift"; sourceTree = "<group>"; };
 		C1200004 /* SwiftUICompat14.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Compat14/SwiftUICompat14.swift"; sourceTree = "<group>"; };
 		C1200006 /* NetworkCompat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Compat14/NetworkCompat.swift"; sourceTree = "<group>"; };
+		A2000F30 /* pmr-fallback.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = pmr-fallback.cpp; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -682,6 +684,7 @@
 				A2000006 /* Madeira-Bridging-Header.h */,
 				A2000007 /* Madeira.entitlements */,
 				A2000008 /* Info.plist */,
+				A2000F30 /* pmr-fallback.cpp */,
 			);
 			path = Madeira;
 			sourceTree = "<group>";
@@ -1379,6 +1382,7 @@
 				C110108C,
 				C110108D,
 				C110108B,
+				C110108E,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
