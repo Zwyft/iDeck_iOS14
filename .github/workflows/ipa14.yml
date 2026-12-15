@@ -941,6 +941,9 @@ jobs:
           # a failed build phase must be caught here (Bundle Wine Mono builds
           # this file with the mingw toolchain).
           [ -f "$APP/ideck-control.exe" ] || { echo "::error::the bundle has no ideck-control.exe"; exit 1; }
+          # iPadOS 14 has no Swift concurrency runtime: the app closes at launch
+          # when CopySwiftLibs did not embed the back-deployed copy.
+          [ -f "$APP/Frameworks/libswift_Concurrency.dylib" ] || { echo "::error::the bundle has no Frameworks/libswift_Concurrency.dylib"; exit 1; }
 
       - name: Package the unsigned IPA
         run: |
