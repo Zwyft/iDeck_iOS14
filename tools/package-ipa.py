@@ -44,7 +44,11 @@ with tempfile.TemporaryDirectory(prefix='ideck-package-') as temp:
     for signature in list(app.rglob('_CodeSignature')):
         shutil.rmtree(signature)
     helper = app / 'PlugIns/MadeiraJITHelper.appex'
-    assert (helper / 'Info.plist').is_file(), 'JIT helper must be retained'
+    # Madeira-iPad14 ships no JIT helper: the helper needs iOS 26
+    # (docs/IOS14_IPAD_PLAN.md, B2). Every other build keeps it.
+    keep_helper = app.name != 'Madeira-iPad14.app'
+    if keep_helper:
+        assert (helper / 'Info.plist').is_file(), 'JIT helper must be retained'
     helper_entitlements = Path(temp) / 'helper.plist'
     helper_entitlements.write_bytes(plistlib.dumps({'get-task-allow': True}))
 
@@ -58,7 +62,8 @@ with tempfile.TemporaryDirectory(prefix='ideck-package-') as temp:
         sign(binary)
     for framework in sorted(app.rglob('*.framework'), key=lambda x: len(x.parts), reverse=True):
         sign(framework)
-    sign(helper, helper_entitlements)
+    if keep_helper:
+        sign(helper, helper_entitlements)
     sign(app, args.entitlements.resolve())
     subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
     details = subprocess.check_output(['codesign', '-dv', str(app)], stderr=subprocess.STDOUT, text=True)

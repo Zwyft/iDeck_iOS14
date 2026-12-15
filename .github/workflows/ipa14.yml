@@ -880,7 +880,23 @@ jobs:
             mkdir -p "app/Madeira/$d"
             touch "app/Madeira/$d/.keep"
           done
+      - name: Install the pinned llvm-mingw toolchain
+        # The "Bundle Wine Mono" phase builds ideck-control.exe with this
+        # toolchain's x86_64-w64-mingw32-clang (build/ideck-control/bundle.sh).
+        run: |
+          name=llvm-mingw-20260421-ucrt-macos-universal
+          sha=bd85a3975723815cef28dbbd2ca2cb0c926f6b348a12a0453f39f7af273cb3f7
+          url="https://github.com/mstorsjo/llvm-mingw/releases/download/20260421/$name.tar.xz"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --connect-timeout 30 -o "$name.tar.xz" "$url"
+          echo "$sha  $name.tar.xz" | shasum -a 256 -c
+          mkdir -p "$GITHUB_WORKSPACE/toolchains"
+          tar -xJf "$name.tar.xz" -C "$GITHUB_WORKSPACE/toolchains"
+          ls "$GITHUB_WORKSPACE/toolchains/$name/bin" | head -3
       - name: Link Madeira-iPad14
+        env:
+          # build/ideck-control/bundle.sh reads LLVM_MINGW.
+          LLVM_MINGW: "${{ github.workspace }}/toolchains/llvm-mingw-20260421-ucrt-macos-universal"
         run: |
           xcodebuild -project app/Madeira.xcodeproj \
             -scheme iDeck-iPad14 \
@@ -917,6 +933,10 @@ jobs:
           for dll in ntdll.dll kernel32.dll; do
             [ -f "$farm/$dll" ] || { echo "::error::the arm64ec DLL farm has no $dll"; exit 1; }
           done
+          # The xcodebuild step ignores its exit code to print the errors, so
+          # a failed build phase must be caught here (Bundle Wine Mono builds
+          # this file with the mingw toolchain).
+          [ -f "$APP/ideck-control.exe" ] || { echo "::error::the bundle has no ideck-control.exe"; exit 1; }
 
       - name: Package the unsigned IPA
         run: |
