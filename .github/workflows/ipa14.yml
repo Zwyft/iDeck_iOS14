@@ -650,6 +650,10 @@ jobs:
         # the build step below covers it. The save is a step of its own for
         # the same reason.
         continue-on-error: true
+        # A healthy download takes about two minutes. One that stalled sat
+        # 45 minutes and took the whole job down. Fifteen minutes is the cap:
+        # after it the step stops and the check below sends the job to source.
+        timeout-minutes: 15
         uses: actions/cache/restore@v4
         with:
           path: |
