@@ -7476,10 +7476,16 @@ static int fex_arena_covers( const void *limit_low, const void *limit_high )
      * returns NULL, SEGV at 0x7f0 before any x86 code runs (32-bit vc_redist
      * started by the Rockstar Games Launcher installer). Serve exactly that
      * request from the arena; the caller clamps placement to the area, so it
-     * stays inside. MADEIRA_WOW_FEX_BAND=0 turns this off. */
+     * stays inside. The 32-bit WOW64 path in a 64-bit FEX process instead asks
+     * for the 48-60 GB band [0x0c00000000, 0x0f00000000]; serve that request
+     * the same way when the arena is inside it. MADEIRA_WOW_FEX_BAND=0 turns
+     * this off. */
     if (wow_band < 0) { const char *e = getenv( "MADEIRA_WOW_FEX_BAND" ); wow_band = !(e && e[0] == '0'); }
-    if (wow_band && lo == 0x7c00000000ULL && lo < ios_fex_arena_base_unix &&
-        hi + 1 >= ios_fex_arena_end_unix && hi <= ios_fex_arena_end_unix)
+    if (wow_band &&
+        ((lo == 0x7c00000000ULL && lo < ios_fex_arena_base_unix &&
+          hi + 1 >= ios_fex_arena_end_unix && hi <= ios_fex_arena_end_unix) ||
+         (lo == 0x0c00000000ULL && hi == 0x0f00000000ULL &&
+          lo <= ios_fex_arena_base_unix && hi >= ios_fex_arena_end_unix)))
     {
         if (logged++ < 4)
             dprintf( 2, "[wow-band] FEX hardware-band request [%p,%p] served from the FEX arena "
