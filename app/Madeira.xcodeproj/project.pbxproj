@@ -294,6 +294,7 @@
 		C1100006 /* NetworkCompat.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200006 /* NetworkCompat.swift */; };
 		C110108D /* NetworkCompat.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1200006 /* NetworkCompat.swift */; };
 		C110108E /* pmr-fallback.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A2000F30 /* pmr-fallback.cpp */; };
+		A10000F2 /* pmr-fallback.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A2000F30 /* pmr-fallback.cpp */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1002,6 +1003,7 @@
 				B1000002 /* JITBuiltInHost.swift in Sources */,
 				B1000003 /* JITBuiltInMessages.swift in Sources */,
 				B1000040 /* JITPairing.swift in Sources */,
+				A10000F2 /* pmr-fallback.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
