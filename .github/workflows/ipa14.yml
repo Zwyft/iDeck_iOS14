@@ -897,6 +897,20 @@ jobs:
         # The "Sign bundled dylibs" phase fails when the two generated licence
         # files are missing or stale (build/stage-licenses.sh writes them).
         run: bash build/stage-licenses.sh
+      - name: Add the iPadOS 14 libc++ fallback
+        # iPadOS 14.4's /usr/lib/libc++.1.dylib exports no std::pmr symbols, but
+        # FEXCore's fextl memory resources derive from std::pmr::memory_resource.
+        # Compile the base destructor (which also emits its typeinfo) and add
+        # the object to the archive the app already links. The dxmt and native
+        # jobs are left alone so their build caches stay valid.
+        run: |
+          mkdir -p "$RUNNER_TEMP/ios14-cxx"
+          xcrun -sdk iphoneos clang++ -arch arm64             -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)"             -miphoneos-version-min=14.4 -std=c++20             -c build/ios14-cxx/pmr-fallback.cpp             -o "$RUNNER_TEMP/ios14-cxx/pmr-fallback.o"
+          xcrun -sdk iphoneos ar r app/Madeira/libdxmt_combined.a             "$RUNNER_TEMP/ios14-cxx/pmr-fallback.o"
+          xcrun -sdk iphoneos ranlib app/Madeira/libdxmt_combined.a
+          for sym in __ZNSt3__13pmr15memory_resourceD2Ev __ZTINSt3__13pmr15memory_resourceE; do
+            xcrun -sdk iphoneos nm -gU app/Madeira/libdxmt_combined.a | grep -q " $sym$"               || { echo "::error::pmr fallback did not define $sym"; exit 1; }
+          done
       - name: Link Madeira-iPad14
         env:
           # build/ideck-control/bundle.sh reads LLVM_MINGW.
