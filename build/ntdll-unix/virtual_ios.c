@@ -10388,10 +10388,11 @@ static unsigned long ios_wow_env_ulong( const char *name, unsigned long dflt )
  * tablet without the extended-virtual-addressing entitlement) has no such band
  * at all.  Nothing about a guest window needs a HIGH address: FEX forms host
  * addresses as B + zext32(EA), so B only has to be 4 GB-aligned.  On such a
- * map candidates come from the low band [16 GB, 44 GB): above the image, the
+ * map candidates come from the low band [16 GB, 48 GB): above the image, the
  * malloc zones, the shared cache and the JIT pool's RW alias (all below
- * 16 GB), below the FEX host arena at 48 GB, and clear of the top-down
- * furniture that packs down from the end of the map.
+ * 16 GB), below the FEX host arena at ~48.9 GB (so 0xb00000000..0xc00000000
+ * and its guard page fit), and clear of the top-down furniture that packs
+ * down from the end of the map.
  *
  * ios_wow_small_va_slots is then the MAXIMUM number of windows alive at once
  * (MADEIRA_WOW_SMALL_VA_SLOTS, default 4): windows are reserved one at a time,
@@ -10417,7 +10418,7 @@ static void ios_wow_band( ULONG_PTR *floor, ULONG_PTR *ceil )
         if (want < 1) want = 1;
         if (want > IOS_WOW_MAX_WINDOWS) want = IOS_WOW_MAX_WINDOWS;
         ios_wow_small_va_slots = (unsigned)want;
-        if (hi > (ULONG_PTR)0xb00000000ULL) hi = (ULONG_PTR)0xb00000000ULL;   /* 44 GB */
+        if (hi > (ULONG_PTR)0xc00000000ULL) hi = (ULONG_PTR)0xc00000000ULL;   /* 48 GB */
         if (hi > lo + IOS_WOW_WINDOW_SIZE)
         {
             *floor = lo;
