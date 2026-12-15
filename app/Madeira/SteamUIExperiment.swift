@@ -172,11 +172,12 @@ enum SteamUIExperiment {
         var arguments: String { "/desktop=steamui,\(width)x\(height) cmd /c C:\\madeira-steam-ui.cmd" }
     }
     enum Failure: LocalizedError {
-        case disabled, incompleteClient, incompleteProbe, invalidSize
+        case disabled, incompleteClient, incompleteSteam64Client, incompleteProbe, invalidSize
         var errorDescription: String? {
             switch self {
             case .disabled: return "Steam UI requires the experimental .steamui app and its feature flag."
-            case .incompleteClient: return "Steam client or browser files are missing or incompatible. In the iDeck launcher, use Install Steam64, or Advanced options → Verify / Repair Steam64."
+            case .incompleteClient: return "Steam 32-bit client or browser files are missing or incompatible. Add a complete 32-bit Steam client (steam.exe, steamclient.dll, steamwebhelper.exe, libcef.dll) to Documents/wine/drive_c/Steam32BundleLab or Steam32Lab, then tap Check again. Existing data is preserved."
+            case .incompleteSteam64Client: return "Steam64 client or browser files are missing or incompatible. In the iDeck launcher, use Install / Repair Steam64, or Advanced options → Verify / Repair Steam64."
             case .incompleteProbe: return "All x64 runtime probes must be present in the experimental app's own drive_c and matching CEF directory."
             case .invalidSize: return "Unsupported experimental desktop size."
             }
@@ -318,7 +319,7 @@ enum SteamUIExperiment {
             try plan.batch.write(to: drive.appendingPathComponent("madeira-steam-ui.cmd"), atomically: true, encoding: .utf8)
             return plan
         }
-        throw Failure.incompleteClient
+        throw x86Client ? Failure.incompleteClient : Failure.incompleteSteam64Client
     }
     // Only categorical new-log evidence leaves the reader, never raw lines.
     static func milestones(in text: String) -> Set<String> {
@@ -688,9 +689,13 @@ import UIKit
         let helperAvailable = MadeiraBuiltInJIT.isAvailable && helper.map { FileManager.default.fileExists(atPath: $0.path) } == true
         let pairingSaved = JITPairingFileStore.isImported
 #endif
+        let steam64 = SteamUIExperiment.steam64
+        let steam = steam64
+            ? (steam64Supported && SteamUIExperiment.clientDirectory(prefix: prefix, x86Client: false) != nil)
+            : (SteamUIExperiment.clientDirectory(prefix: prefix, x86Client: true) != nil)
         return IDeckPreflight(
             runtime: bundledRuntimeAvailable && IDeckRules.runtimeReady(prefix: prefix),
-            steam: SteamUIExperiment.clientDirectory(prefix: prefix, x86Client: !SteamUIExperiment.steam64) != nil,
+            steam: steam,
             signing: signing.known ? signing.debuggable : nil,
             builtIn: builtInAvailable,
             helper: helperAvailable,
@@ -698,7 +703,7 @@ import UIKit
             externalJIT: StikJITHelper.isAvailable,
             connection: connection, jitReady: StikJITHelper.ready,
             freshSession: !repairRequiresRestart && !running && wine_process_is_running() == 0 && wineserver_is_running() == 0 && !StikJITHelper.poolTaken,
-            capacity: SteamUIExperiment.steam64 ? nil : IDeckAddressSpace.current())
+            capacity: steam64 ? nil : IDeckAddressSpace.current())
     }
     func checkPrerequisites() {
         guard !checkingPrerequisites, !preparing else { return }
@@ -725,16 +730,28 @@ import UIKit
             if !bundledRuntimeAvailable {
                 prerequisites[0].detail = "Runtime files are missing from this installation. Reinstall iDeck."
             }
-            if !SteamUIExperiment.steam64 && !IDeckRules.steamClientReady(prefix: prefix) {
-                prerequisites[1].detail = IDeckRules.clientIssues(prefix: prefix).joined(separator: "\n") + "\nInstall Steam below to prepare the complete Steam64 environment. Existing data is preserved."
+            let legacy = !SteamUIExperiment.steam64
+            if legacy && !IDeckRules.steamClientReady(prefix: prefix) {
+                prerequisites[1].detail = IDeckRules.clientIssues(prefix: prefix).joined(separator: "\n") + "\nAdd a complete 32-bit Steam client (steam.exe, steamclient.dll, steamwebhelper.exe, libcef.dll) to Documents/wine/drive_c/Steam32BundleLab or Steam32Lab, then tap Check again. Existing data is preserved."
             }
-            if let relative = SteamUIExperiment.clientDirectory(prefix: prefix, x86Client: !SteamUIExperiment.steam64) {
+            if let relative = SteamUIExperiment.clientDirectory(prefix: prefix, x86Client: legacy) {
                 prerequisites[1].detail += " Selected client: drive_c/" + relative + "."
             }
+            if !legacy && !steam64Supported {
+                let map = IDeckAddressSpace.current()?.mapEnd ?? 0
+                let size = map > 0 ? "this device has \(map >> 30) GiB" : "this device has less"
+                prerequisites[1].detail = "Steam64 needs a 512 GiB address map and \(size). Tap Switch to Steam 32-bit (legacy). Existing Steam data is preserved."
+            }
             if SteamUIExperiment.steam64 {
-                let owned = madeira_cef64_hold_state() == 1
-                prerequisites[IDeckPrerequisite.allCases.firstIndex(of: .addressSpace)!] = .init(id: .addressSpace, status: owned ? .passed : .needsAction,
-                    detail: owned ? "Steam64's native address reservations are held. Launch checks remain active." : "Steam64's required native address reservations are unavailable. Fully reopen after setup; use Return to previous environment if this device/signing layout is unsupported.")
+                let addressIndex = IDeckPrerequisite.allCases.firstIndex(of: .addressSpace)!
+                if !steam64Supported {
+                    prerequisites[addressIndex] = .init(id: .addressSpace, status: .needsAction,
+                        detail: "Steam64 needs a 512 GiB address map; this device has less. Switch to Steam 32-bit (legacy).")
+                } else {
+                    let owned = madeira_cef64_hold_state() == 1
+                    prerequisites[addressIndex] = .init(id: .addressSpace, status: owned ? .passed : .needsAction,
+                        detail: owned ? "Steam64's native address reservations are held. Launch checks remain active." : "Steam64's required native address reservations are unavailable. Fully reopen after setup; use Return to previous environment if this device/signing layout is unsupported.")
+                }
             }
             refresh()
             lastChecked = Date()
@@ -807,6 +824,16 @@ import UIKit
             try Steam64Profile.restore(config: config)
             autoStart = false; repairRequiresRestart = true; ready = false
             self.error = "Previous environment selected. Fully close and reopen iDeck before launching. Both environments and their data were kept."
+        } catch { self.error = error.localizedDescription }
+    }
+    /// Switch explicitly from an unsupported Steam64 selection to Steam 32-bit (legacy).
+    func switchToLegacySteam() {
+        guard canManageEnvironment, let config = MadeiraConfig.url else { return }
+        do {
+            try Steam64Profile.fallbackToLegacy(config: config)
+            autoStart = false; repairRequiresRestart = true; ready = false
+            self.error = "Steam 32-bit (legacy) selected. Fully close iDeck in the app switcher, then reopen it before preparing or launching Steam. Existing Steam data is kept."
+            LogStore.shared.log("[ideck-setup] switched from unsupported Steam64 to legacy Steam32")
         } catch { self.error = error.localizedDescription }
     }
     @Published private(set) var repairRequiresRestart = false
@@ -1005,7 +1032,7 @@ struct IDeckLauncher: View {
     private func detail(_ id: IDeckPrerequisite) -> String { state.prerequisites.first { $0.id == id }?.detail ?? "Checking…" }
     private func canAct(_ step: IDeckSetupStep) -> Bool {
         guard !busy, flow.actionable(step) else { return false }
-        if step == .steam { return state.canManageEnvironment && (!SteamUIExperiment.steam64 || state.steam64Supported) }
+        if step == .steam { return state.canManageEnvironment }
         if step == .jit { return !state.running && wine_process_is_running() == 0 && wineserver_is_running() == 0 && !StikJITHelper.poolTaken }
         return true
     }
@@ -1013,10 +1040,12 @@ struct IDeckLauncher: View {
         guard canAct(step) else { return }
         switch step {
         case .steam:
-            if SteamUIExperiment.steam64 {
-                if state.steam64Supported { state.installSteam64() }
-            } else {
+            if !SteamUIExperiment.steam64 {
                 state.prepare()
+            } else if state.steam64Supported {
+                state.installSteam64()
+            } else {
+                state.switchToLegacySteam()
             }
         case .connection: LocalDevVPN.open()
 #if !IDECK_IOS14
@@ -1031,7 +1060,7 @@ struct IDeckLauncher: View {
         switch step {
         case .steam:
             if SteamUIExperiment.steam64 {
-                return state.steam64Supported ? "Install / Repair Steam64" : "Steam64 needs a 512 GiB map"
+                return state.steam64Supported ? "Install / Repair Steam64" : "Switch to Steam 32-bit (legacy)"
             }
             return "Prepare Steam 32-bit"
         case .connection: return LocalDevVPN.actionTitle
@@ -1041,13 +1070,19 @@ struct IDeckLauncher: View {
         case .jit: return "Enable JIT"
         }
     }
+    private func stepTitle(_ step: IDeckSetupStep) -> String {
+        if step == .steam && !(SteamUIExperiment.steam64 && state.steam64Supported) {
+            return "Steam 32-bit (legacy)"
+        }
+        return step.title
+    }
     private func description(_ step: IDeckSetupStep) -> String {
         switch step {
         case .steam:
             if state.repairRequiresRestart { return "Steam is installed. Fully close iDeck in the app switcher, then reopen it to continue." }
             if flow.complete(step) { return "Steam and its browser are ready." }
             if SteamUIExperiment.steam64 && !state.steam64Supported {
-                return "Steam64 needs a 512 GiB address map and this device has less. Use the Steam 32-bit (legacy) path instead. Existing Steam data is kept."
+                return "Steam64 needs a 512 GiB address map and this device has less. Tap Switch to Steam 32-bit (legacy) to use the 32-bit path. Existing Steam data is kept."
             }
             if !SteamUIExperiment.steam64 {
                 return "Prepares the Wine runtime and uses a complete 32-bit Steam legacy client in Documents/wine/drive_c/Steam32BundleLab. Existing accounts, games and saves are preserved."
@@ -1107,7 +1142,7 @@ struct IDeckLauncher: View {
             }
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text(step.title).font(.headline)
+                    Text(stepTitle(step)).font(.headline)
                     Spacer()
                     if done { Text("Done").font(.caption).ideckForeground(.green) }
                     else if current { Text("Next").font(.caption).ideckForegroundTint() }

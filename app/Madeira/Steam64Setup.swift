@@ -144,4 +144,18 @@ enum Steam64Profile {
         try restored.write(to: config, options: .atomic)
         try FileManager.default.removeItem(at: record)
     }
+    /// Explicit switch to the 32-bit legacy path when this device cannot fit Steam64.
+    /// Uses the saved receipt when present; otherwise removes only Steam64-controlled keys.
+    static func fallbackToLegacy(config: URL) throws {
+        let record = config.deletingLastPathComponent().appendingPathComponent(receiptName)
+        if try read(record) != nil {
+            try restore(config: config)
+            return
+        }
+        guard let observed = try read(config) else { return }
+        let values = MadeiraConfig.parse(String(decoding: observed, as: UTF8.self))
+        guard values["steam-runtime"] == "steam64" else { return }
+        let legacy = try editing(observed, values: [:], removing: Set(settings.keys))
+        try legacy.write(to: config, options: .atomic)
+    }
 }
