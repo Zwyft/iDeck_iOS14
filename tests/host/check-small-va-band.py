@@ -2,7 +2,7 @@
 """Guest-window band and small-map rule (virtual_ios.c ios_wow_band / ios_wow_map_allows_window); no Wine runs.
 
 Compiles the production band and small-map code against a stubbed TASK_VM_INFO / mach_vm_region
-and checks: a 63 GB map draws windows from [16 GB, 44 GB) with at most two alive at once,
+and checks: a 63 GB map draws windows from [16 GB, 44 GB) with at most four alive at once,
 MADEIRA_WOW_SMALL_VA_SLOTS raises that maximum, a 512 GB map keeps the normal band with no cap,
 a 40 GB map is refused, and a map with too little free VA left over is refused.
 """
@@ -70,12 +70,12 @@ with tempfile.TemporaryDirectory() as t:
     exe = Path(t) / "band"
     subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wno-unused-function", "-Wno-unused-variable", "-fsanitize=address,undefined", str(c), "-o", str(exe)], check=True)
     got, err = run(exe, "0xfc0000000")
-    assert got == ["400000000", "b00000000", "2", "1"], got
-    assert "small address map" in err
-    print("PASS: a 63 GB map draws windows from [16 GB, 44 GB), at most two at once, and allows a window")
-    got, _ = run(exe, "0xfc0000000", env={"MADEIRA_WOW_SMALL_VA_SLOTS": "4"})
     assert got == ["400000000", "b00000000", "4", "1"], got
-    print("PASS: MADEIRA_WOW_SMALL_VA_SLOTS=4 raises the maximum")
+    assert "small address map" in err
+    print("PASS: a 63 GB map draws windows from [16 GB, 44 GB), at most four at once, and allows a window")
+    got, _ = run(exe, "0xfc0000000", env={"MADEIRA_WOW_SMALL_VA_SLOTS": "6"})
+    assert got == ["400000000", "b00000000", "6", "1"], got
+    print("PASS: MADEIRA_WOW_SMALL_VA_SLOTS=6 raises the maximum")
     got, _ = run(exe, "0x8000000000")
     assert got == ["7038000000", "73ffff0000", "0", "1"], got
     print("PASS: a 512 GB map keeps the normal band, no cap")
@@ -98,3 +98,10 @@ pick = src[src.index("static void ios_wow_reserve_placeholders( unsigned max )\n
 pick = pick[:pick.index("\n}\n")]
 assert "ios_wow_small_va_slots && max > ios_wow_small_va_slots" in pick
 print("PASS: placeholders (opt-in / 32-bit main image only) never exceed the small-map maximum")
+
+reserve = src[src.index("NTSTATUS ios_wow_window_reserve(void)"):]
+reserve = reserve[:reserve.index("\n}\n")]
+assert "live = ios_wow_live_window_count();" in reserve
+assert "live >= ios_wow_small_va_slots" in reserve
+assert "kept dead slot" in src
+print("PASS: the small-map cap counts live windows only and a kept dead slot is logged")

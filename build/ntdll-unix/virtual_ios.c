@@ -10394,7 +10394,7 @@ static unsigned long ios_wow_env_ulong( const char *name, unsigned long dflt )
  * furniture that packs down from the end of the map.
  *
  * ios_wow_small_va_slots is then the MAXIMUM number of windows alive at once
- * (MADEIRA_WOW_SMALL_VA_SLOTS, default 2): windows are reserved one at a time,
+ * (MADEIRA_WOW_SMALL_VA_SLOTS, default 4): windows are reserved one at a time,
  * when a 32-bit process starts, never ahead of time.  0 on a large map.
  */
 static unsigned ios_wow_small_va_slots;
@@ -10412,7 +10412,7 @@ static void ios_wow_band( ULONG_PTR *floor, ULONG_PTR *ceil )
         ULONG_PTR top = kern_max & ~(IOS_WOW_WINDOW_SIZE - 1);
         ULONG_PTR lo  = (ULONG_PTR)0x400000000ULL;                      /* 16 GB */
         ULONG_PTR hi  = top > 2 * IOS_WOW_WINDOW_SIZE ? top - 2 * IOS_WOW_WINDOW_SIZE : 0;
-        unsigned long want = ios_wow_env_ulong( "MADEIRA_WOW_SMALL_VA_SLOTS", 2 );
+        unsigned long want = ios_wow_env_ulong( "MADEIRA_WOW_SMALL_VA_SLOTS", 4 );
 
         if (want < 1) want = 1;
         if (want > IOS_WOW_MAX_WINDOWS) want = IOS_WOW_MAX_WINDOWS;
@@ -11059,6 +11059,9 @@ static void ios_wow_reclaim_dead_windows(void)
             if ((!env || strcmp( env, "0" )) &&
                 ios_thread_registry_range_busy( base, IOS_WOW_WINDOW_SIZE ))
             {
+                dprintf( 2, "[wow-window] B=%p: kept dead slot (owner peb=%p exited); a worker "
+                            "thread is still alive in its window (MADEIRA_WOW_LIVE_WINDOW_GUARD=0 "
+                            "disables the check)\n", (void *)base, dead_peb );
                 pthread_mutex_lock( &ios_wow_mutex );
                 ios_wow_windows[i].dead = 1;
                 pthread_mutex_unlock( &ios_wow_mutex );
@@ -11119,7 +11122,7 @@ static void ios_wow_reclaim_dead_windows(void)
 NTSTATUS ios_wow_window_reserve(void)
 {
     struct ios_wow_window *slot = NULL;
-    unsigned guard_owned = 0, held = 0;
+    unsigned guard_owned = 0, live;
     ULONG_PTR base, floor, ceil;
     unsigned i;
 
@@ -11136,22 +11139,20 @@ NTSTATUS ios_wow_window_reserve(void)
         return STATUS_SUCCESS;   /* already have one */
     }
     for (i = 0; i < IOS_WOW_MAX_WINDOWS; i++)
-    {
-        if (ios_wow_windows[i].base) held++;
-        else if (!slot) slot = &ios_wow_windows[i];
-    }
+        if (!ios_wow_windows[i].base && !slot) slot = &ios_wow_windows[i];
     if (!slot)
     {
         pthread_mutex_unlock( &ios_wow_mutex );
         ERR( "[wow-window] registry full, cannot reserve a guest window\n" );
         return STATUS_NO_MEMORY;
     }
+    live = ios_wow_live_window_count();
     ios_wow_band( &floor, &ceil );
-    if (ios_wow_small_va_slots && held >= ios_wow_small_va_slots)
+    if (ios_wow_small_va_slots && live >= ios_wow_small_va_slots)
     {
         pthread_mutex_unlock( &ios_wow_mutex );
         dprintf( 2, "[wow-window] refused: map too small for another window (%u of at most %u "
-                    "held; MADEIRA_WOW_SMALL_VA_SLOTS)\n", held, ios_wow_small_va_slots );
+                    "live; MADEIRA_WOW_SMALL_VA_SLOTS)\n", live, ios_wow_small_va_slots );
         return STATUS_NO_MEMORY;
     }
     /* a free placeholder is already reserved VA: adopting it costs nothing, so

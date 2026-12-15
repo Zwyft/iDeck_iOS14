@@ -232,7 +232,7 @@ the switch is only consulted for a WoW64 process, window or thread.
 | Switch | Default | Scope | Effect |
 |---|---|---|---|
 | `MADEIRA_WOW_PLACEHOLDERS` | 0 | session | 1: reserve every window slot at session start (the old behaviour) |
-| `MADEIRA_WOW_SMALL_VA_SLOTS` | 2 | 32-bit | Most windows alive at once on a small map |
+| `MADEIRA_WOW_SMALL_VA_SLOTS` | 4 | 32-bit | Most windows alive at once on a small map |
 | `MADEIRA_WOW_MIN_MAP_GB` | 48 | 32-bit | Refuse a window on a map smaller than this |
 | `MADEIRA_WOW_MIN_FREE_GB` | 8 | 32-bit | Refuse a window that would leave less free VA than this outside it |
 | `MADEIRA_WOW_EXTRA_WINDOW` | on | 32-bit | Allow a window carved from the `[cage]` holdback tail for a second process |

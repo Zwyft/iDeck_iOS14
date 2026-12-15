@@ -7,8 +7,8 @@ Compiles the production guest-window registry and placement code against a fake 
     not armed, and map_view's top-down bias never consults the candidate slot;
   - a 32-bit main image published by the app arms the session and reserves exactly ONE window
     ahead of time, which the main thread then adopts without another mapping;
-  - on a 63 GB map each 32-bit process gets exactly one window, at most two are alive at once,
-    and a third is refused cleanly with STATUS_NO_MEMORY;
+  - on a 63 GB map each 32-bit process gets exactly one window, at most four are alive at once,
+    and a fifth is refused cleanly with STATUS_NO_MEMORY;
   - an exited process's window is reused by the next 32-bit process without a new mapping;
   - a 40 GB map refuses the first window cleanly;
   - MADEIRA_WOW_PLACEHOLDERS=1 restores ahead-of-time placeholders (bounded on a small map);
@@ -131,7 +131,8 @@ static void ios_va_describe_range( void *addr, ULONG_PTR len, char *buf, size_t 
 static void *ios_jit_current_peb( void ) { return NULL; }
 """ + block + r"""
 static int teardowns;
-int ios_thread_registry_range_busy( uintptr_t base, uintptr_t size ) { (void)base; (void)size; return 0; }
+static int range_busy;
+int ios_thread_registry_range_busy( uintptr_t base, uintptr_t size ) { (void)base; (void)size; return range_busy; }
 static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned guard_owned )
 { (void)base; (void)dead_peb; (void)guard_owned; teardowns++; return 1; }
 
@@ -172,6 +173,19 @@ int main( int argc, char **argv ) {
         void *end = ios_wow_bias_end( (void *)0x7038000000ULL, (void *)0x73ffff0000ULL );
         printf( "bias end=%llx taskinfo=%d base=%llx\n", (unsigned long long)(ULONG_PTR)end, task_info_calls,
                 (unsigned long long)ios_wow_base() );
+        return 0;
+    }
+    if (!strcmp( mode, "dead-busy" )) {
+        ULONG_PTR first;
+        int before;
+        range_busy = 1;
+        run_proc( 1 );                                  /* reserve, then release: dead but busy */
+        first = last_base;
+        before = mmap_calls;
+        run_proc( 0 );                                  /* the dead slot must not use the live cap */
+        printf( "dead-busy first=%llx second_status=%x second=%llx new_mappings=%d teardowns=%d\n",
+                (unsigned long long)first, (unsigned)last_status, (unsigned long long)last_base,
+                mmap_calls - before, teardowns );
         return 0;
     }
     if (!strcmp( mode, "procs" )) {
@@ -230,12 +244,18 @@ with tempfile.TemporaryDirectory() as t:
     assert re.search(r"main status=0 base=7100000000 new_mappings=0", out), out + err
     print("PASS: a published 32-bit main image reserves exactly one window at virtual_init, then adopts it")
 
-    out, err = run(exe, "procs", TABLET, "3")
-    assert re.search(r"proc0 status=0 base=[4-9a]00000000 new_mappings=1\n", out), out + err
-    assert re.search(r"proc1 status=0 base=[4-9a]00000000 new_mappings=1\n", out), out + err
-    assert "proc2 status=c0000017 base=0 new_mappings=0" in out, out + err
-    assert "refused: map too small" in err, err
-    print("PASS: 63 GB map: one window per 32-bit process, at most two alive, the third refused cleanly")
+    out, err = run(exe, "procs", TABLET, "5")
+    for i in range(4):
+        assert re.search(r"proc%d status=0 base=[4-9a]00000000 new_mappings=1\n" % i, out), out + err
+    assert "proc4 status=c0000017 base=0 new_mappings=0" in out, out + err
+    assert "refused: map too small" in err and "4 of at most 4 live" in err, err
+    print("PASS: 63 GB map: one window per 32-bit process, at most four alive, the fifth refused cleanly")
+
+    out, err = run(exe, "dead-busy", TABLET)
+    m = re.search(r"dead-busy first=(\w+) second_status=0 second=(\w+) new_mappings=1 teardowns=0\n", out)
+    assert m and m.group(1) != m.group(2), out + err
+    assert "kept dead slot" in err, err
+    print("PASS: a dead slot with a live worker thread is logged, kept, and does not use the live cap")
 
     out, err = run(exe, "procs", TABLET, "3", "0")
     b0 = re.search(r"proc0 status=0 base=(\w+) new_mappings=1\n", out)
@@ -250,7 +270,7 @@ with tempfile.TemporaryDirectory() as t:
     print("PASS: 40 GB map: the first window is refused cleanly")
 
     out, err = run(exe, "64bit", TABLET, env={"MADEIRA_WOW_PLACEHOLDERS": "1"})
-    assert "start armed=1 mmap=2 taskinfo=1 windows=0 placeholders=2" in out, out + err
+    assert "start armed=1 mmap=4 taskinfo=1 windows=0 placeholders=4" in out, out + err
     out, err = run(exe, "64bit", BIG, env={"MADEIRA_WOW_PLACEHOLDERS": "1"})
     assert "start armed=1" in out and "placeholders=1" in out, out + err   # 0x72 is the holdback
     print("PASS: MADEIRA_WOW_PLACEHOLDERS=1 restores ahead-of-time placeholders, bounded on a small map")
