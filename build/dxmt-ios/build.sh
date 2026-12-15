@@ -206,6 +206,14 @@ else
         echo "    Fix the error above, or set MADEIRA_ALLOW_NO_D3D12=1 to build without D3D12." >&2
         exit 1
     fi
+    # The app takes two symbols from this service: madeira_ir_convert
+    # (winemetal_unix.c, every D3D12 shader conversion) and
+    # madeira_d3d12_canary_run_log (the in-app canary, ContentView.swift).
+    # Without the service the link fails on both, so build stub definitions
+    # that report the refusal. Only this branch compiles them; a build with
+    # the converter links the real code.
+    compile_c "$BUILD_DIR/no-converter-stubs.c" madeira_d3d12_stubs \
+              "-I$REPO_ROOT/madeira-d3d12/src"
 fi
 
 echo "=== winemetal unix (Objective-C) ==="
