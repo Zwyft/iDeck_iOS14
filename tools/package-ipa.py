@@ -25,7 +25,8 @@ assert args.app.suffix == '.app'
 assert not args.output.exists(), 'Refusing to overwrite an existing package'
 entitlements = plistlib.loads(args.entitlements.read_bytes())
 assert set(entitlements) <= {'get-task-allow', 'com.apple.security.cs.allow-jit',
-                             'com.apple.developer.kernel.increased-memory-limit'}
+                             'com.apple.developer.kernel.increased-memory-limit',
+                             'com.apple.developer.kernel.extended-virtual-addressing'}
 assert entitlements.get('get-task-allow') is True
 with tempfile.TemporaryDirectory(prefix='ideck-package-') as temp:
     payload = Path(temp) / 'Payload'
