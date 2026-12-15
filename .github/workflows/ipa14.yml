@@ -778,9 +778,9 @@ jobs:
     # A part that waits too long for a machine is cancelled, so a run that only
     # assembles an earlier run's artifacts must not wait for these results.
     if: ${{ always() && (inputs.parts_run_id != '' || (needs.native.result == 'success' && needs.pefarm.result == 'success' && needs.dxmt.result == 'success')) }}
-    # Intel, not Apple silicon: FEXBridge.mm compiles FEX's host headers, which
-    # need an x86_64 host. On macos-26 (arm64) that file fails to compile.
-    runs-on: macos-26-intel
+    # Apple silicon (macos-26): the app job now builds the full IPA on arm64.
+    # Keep Intel only if arm64 fails for the host architecture itself.
+    runs-on: macos-26
     env:
       PARTS_RUN: ${{ inputs.parts_run_id != '' && inputs.parts_run_id || github.run_id }}
     timeout-minutes: 120
@@ -893,6 +893,10 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/toolchains"
           tar -xJf "$name.tar.xz" -C "$GITHUB_WORKSPACE/toolchains"
           ls "$GITHUB_WORKSPACE/toolchains/$name/bin" | head -3
+      - name: Stage the licence copies
+        # The "Sign bundled dylibs" phase fails when the two generated licence
+        # files are missing or stale (build/stage-licenses.sh writes them).
+        run: bash build/stage-licenses.sh
       - name: Link Madeira-iPad14
         env:
           # build/ideck-control/bundle.sh reads LLVM_MINGW.
