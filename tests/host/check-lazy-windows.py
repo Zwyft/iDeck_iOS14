@@ -128,10 +128,18 @@ static int fake_munmap( void *addr, size_t size ) {
 static int reserved_areas;
 static void mmap_add_reserved_area( void *addr, size_t size ) { (void)addr; (void)size; reserved_areas++; }
 static void ios_va_describe_range( void *addr, ULONG_PTR len, char *buf, size_t n ) { (void)addr; (void)len; snprintf( buf, n, "-" ); }
-static void *ios_jit_current_peb( void ) { return NULL; }
+static void *current_teb;
+static void *NtCurrentTeb( void ) { return current_teb; }
+static void *fake_current_peb;
+static void *ios_jit_current_peb( void ) { return fake_current_peb; }
 """ + block + r"""
 static int teardowns;
 static int range_busy;
+static uintptr_t next_teb = 0x1000;
+static int reuse_busy;
+static ULONG_PTR reuse_first, reuse_second;
+static NTSTATUS reuse_status;
+static int reuse_new_mappings;
 int ios_thread_registry_range_busy( uintptr_t base, uintptr_t size ) { (void)base; (void)size; return range_busy; }
 static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned guard_owned )
 { (void)base; (void)dead_peb; (void)guard_owned; teardowns++; return 1; }
@@ -141,8 +149,24 @@ static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t c
 static int done, quit;
 static void *proc( void *arg ) {                /* one 32-bit pseudo-process boot thread */
     int release = arg != NULL; ULONG_PTR b;
+    current_teb = (void *)(next_teb += 0x1000);
     last_status = ios_wow_window_reserve();
     b = ios_wow_base();
+    if (reuse_busy) {
+        int before = mmap_calls;
+        reuse_first = b;
+        ios_wow_window_bind( (void *)0x12345000 );
+        fake_current_peb = (void *)0x12345000;
+        current_teb = (void *)(b + 0x1000);       /* a TEB inside the old window */
+        range_busy = 1;
+        reuse_status = ios_wow_window_reserve();
+        reuse_second = ios_wow_base();
+        reuse_new_mappings = mmap_calls - before;
+        last_status = reuse_status; last_base = reuse_second;
+        pthread_mutex_lock( &gate ); done = 1; pthread_cond_broadcast( &cond );
+        pthread_mutex_unlock( &gate );
+        return NULL;
+    }
     if (!last_status) {
         int before = mmap_calls;
         if (ios_wow_window_reserve() || ios_wow_base() != b || mmap_calls != before) { puts( "not idempotent" ); exit( 3 ); }
@@ -186,6 +210,14 @@ int main( int argc, char **argv ) {
         printf( "dead-busy first=%llx second_status=%x second=%llx new_mappings=%d teardowns=%d\n",
                 (unsigned long long)first, (unsigned)last_status, (unsigned long long)last_base,
                 mmap_calls - before, teardowns );
+        return 0;
+    }
+    if (!strcmp( mode, "reuse-busy" )) {
+        reuse_busy = 1;
+        run_proc( 0 );
+        printf( "reuse-busy first=%llx second_status=%x second=%llx new_mappings=%d\n",
+                (unsigned long long)reuse_first, (unsigned)reuse_status,
+                (unsigned long long)reuse_second, reuse_new_mappings );
         return 0;
     }
     if (!strcmp( mode, "procs" )) {
@@ -256,6 +288,12 @@ with tempfile.TemporaryDirectory() as t:
     assert m and m.group(1) != m.group(2), out + err
     assert "kept dead slot" in err, err
     print("PASS: a dead slot with a live worker thread is logged, kept, and does not use the live cap")
+
+    out, err = run(exe, "reuse-busy", TABLET)
+    m = re.search(r"reuse-busy first=(\w+) second_status=0 second=(\w+) new_mappings=1\n", out)
+    assert m and m.group(1) != m.group(2), out + err
+    assert "REFUSING reuse" in err, err
+    print("PASS: a live window with a worker thread is refused and the new process takes a different slot")
 
     out, err = run(exe, "procs", TABLET, "3", "0")
     b0 = re.search(r"proc0 status=0 base=(\w+) new_mappings=1\n", out)

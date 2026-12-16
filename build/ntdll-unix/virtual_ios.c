@@ -9798,6 +9798,7 @@ struct ios_wow_window
                                    inaccessible neighbour we verified and
                                    borrowed (see ios_wow_window_try). */
     pthread_t  owner;           /* thread that reserved it while peb == NULL */
+    uintptr_t  owner_teb;       /* exact TEB of that thread; pthread_t can be reused */
     /* per-process TEB block: a WoW process's TEB64/TEB32 pair must live in
      * its own window, so it cannot share the session-wide teb_block. */
     void      *teb_block;
@@ -9809,6 +9810,11 @@ struct ios_wow_window
 static struct ios_wow_window ios_wow_windows[IOS_WOW_MAX_WINDOWS];
 static unsigned ios_wow_window_count;
 static pthread_mutex_t ios_wow_mutex = PTHREAD_MUTEX_INITIALIZER;
+/* A boot thread that was refused a dying process's window must never resolve
+ * back to it through a stale PEB.  The refusal is per thread, not per slot:
+ * the old worker threads still need their own PEB lookup to finish. */
+static __thread ULONG_PTR ios_wow_refused_base;
+extern int ios_thread_registry_range_busy( uintptr_t base, uintptr_t size );
 
 /* Set once the session can have a 32-bit process; see the LAZY note above. */
 static int ios_wow_armed;
@@ -9928,16 +9934,58 @@ static struct ios_wow_window *ios_wow_slot_at_base( ULONG_PTR base )
 static struct ios_wow_window *ios_wow_slot_current(void)
 {
     struct ios_wow_window *slot;
+    uintptr_t cur_teb = (uintptr_t)NtCurrentTeb();
     unsigned i, n = ios_wow_window_count;
 
     if (!n) return NULL;   /* no window in this session: nothing to resolve */
-    if ((slot = ios_wow_slot_for_peb( ios_jit_current_peb() ))) return slot;
+    /* A PEB lookup is only valid for a thread whose TEB is inside that
+     * window.  A new process can carry a stale PEB before its own TEB exists;
+     * without this check it would resolve the dying process's slot. */
+    if ((slot = ios_wow_slot_for_peb( ios_jit_current_peb() )) &&
+        slot->base != ios_wow_refused_base &&
+        cur_teb && cur_teb >= slot->base && cur_teb < slot->base + IOS_WOW_WINDOW_SIZE)
+        return slot;
     for (i = 0; i < n; i++)
         if (ios_wow_windows[i].base && !ios_wow_windows[i].leaked &&
             !ios_wow_windows[i].dead &&
-            pthread_equal( ios_wow_windows[i].owner, pthread_self() ))
+            ios_wow_windows[i].base != ios_wow_refused_base &&
+            ((ios_wow_windows[i].owner_teb && cur_teb &&
+              ios_wow_windows[i].owner_teb == cur_teb) ||
+             (!ios_wow_windows[i].owner_teb &&
+              pthread_equal( ios_wow_windows[i].owner, pthread_self() ))))
             return &ios_wow_windows[i];
     return NULL;
+}
+
+/* A slot may be reused by the calling thread only when this thread is the
+ * one that reserved it.  The PEB lookup alone is not enough: a new process can
+ * inherit a stale TEB/PEB pointer before its own TEB exists, and a reused
+ * pthread_t can make the owner fallback match a dead process's slot. */
+static int ios_wow_slot_is_current_owner( struct ios_wow_window *slot )
+{
+    uintptr_t cur_teb = (uintptr_t)NtCurrentTeb();
+
+    if (slot->owner_teb) return cur_teb && slot->owner_teb == cur_teb;
+    return pthread_equal( slot->owner, pthread_self() );
+}
+
+/* Re-arm a live slot for a new pseudo-process after its old owner is gone and
+ * no worker thread remains in the window.  The base and guard stay reserved;
+ * only the owner identity and per-process bookkeeping are reset. */
+static void ios_wow_slot_reinit( struct ios_wow_window *slot )
+{
+    if (ios_wow_refused_base == slot->base) ios_wow_refused_base = 0;
+    slot->peb           = NULL;
+    slot->owner         = pthread_self();
+    slot->owner_teb     = (uintptr_t)NtCurrentTeb();
+    slot->teb_block     = NULL;
+    slot->next_free_teb = NULL;
+    slot->teb_block_pos = 0;
+    slot->wine_mono     = 0;
+    slot->leaked        = 0;
+    slot->dead          = 0;
+    slot->dead_peb      = NULL;
+    slot->released_at   = 0;
 }
 
 /* Live windows (bound or reserved, not dead or leaked). */
@@ -11134,10 +11182,38 @@ NTSTATUS ios_wow_window_reserve(void)
     ios_wow_reclaim_dead_windows();
 
     pthread_mutex_lock( &ios_wow_mutex );
-    if (ios_wow_slot_current())
+    /* A refusal only lasts while the refused slot exists.  If it was torn down
+     * by another boot thread, a retry may use that VA again. */
+    if (ios_wow_refused_base && !ios_wow_slot_at_base( ios_wow_refused_base ))
+        ios_wow_refused_base = 0;
+    if ((slot = ios_wow_slot_current()))
     {
-        pthread_mutex_unlock( &ios_wow_mutex );
-        return STATUS_SUCCESS;   /* already have one */
+        if (ios_wow_slot_is_current_owner( slot ))
+        {
+            pthread_mutex_unlock( &ios_wow_mutex );
+            return STATUS_SUCCESS;   /* already have one */
+        }
+        if (ios_thread_registry_range_busy( slot->base, IOS_WOW_WINDOW_SIZE ))
+        {
+            dprintf( 2, "[wow-window] REFUSING reuse of B=%p (owner peb=%p owner_teb=0x%llx): "
+                        "a worker thread is still alive in the dying process's window\n",
+                     (void *)slot->base, slot->peb, (unsigned long long)slot->owner_teb );
+            /* Detach the dying slot from this boot thread.  Its worker threads
+             * still resolve it through their own TEB/PEB; the new process must
+             * not resolve it through a stale PEB or a reused pthread_t. */
+            ios_wow_refused_base = slot->base;
+            memset( &slot->owner, 0, sizeof(slot->owner) );
+            slot->owner_teb = 0;
+            slot = NULL;   /* take a different slot */
+        }
+        else
+        {
+            dprintf( 2, "[wow-window] reusing B=%p after owner peb=%p exited; no live worker remains\n",
+                     (void *)slot->base, slot->peb );
+            ios_wow_slot_reinit( slot );
+            pthread_mutex_unlock( &ios_wow_mutex );
+            return STATUS_SUCCESS;
+        }
     }
     for (i = 0; i < IOS_WOW_MAX_WINDOWS; i++)
         if (!ios_wow_windows[i].base && !slot) slot = &ios_wow_windows[i];
@@ -11172,6 +11248,7 @@ NTSTATUS ios_wow_window_reserve(void)
     }
     slot->peb           = NULL;
     slot->owner         = pthread_self();
+    slot->owner_teb     = (uintptr_t)NtCurrentTeb();
     slot->teb_block     = NULL;
     slot->next_free_teb = NULL;
     slot->teb_block_pos = 0;
@@ -11200,9 +11277,13 @@ void ios_wow_window_bind( void *peb_id )
     if ((slot = ios_wow_slot_current()) && !slot->peb)
     {
         slot->peb = peb_id;
+        if (!slot->owner_teb) slot->owner_teb = (uintptr_t)NtCurrentTeb();
         dprintf( 2, "[wow-window] slot %d B=%p bound to peb=%p\n",
                  (int)(slot - ios_wow_windows), (void *)slot->base, peb_id );
     }
+    else if (slot && slot->peb != peb_id)
+        dprintf( 2, "[wow-window] REFUSING bind: slot %d B=%p already owned by peb=%p, not %p\n",
+                 (int)(slot - ios_wow_windows), (void *)slot->base, slot->peb, peb_id );
     pthread_mutex_unlock( &ios_wow_mutex );
 }
 
@@ -11227,6 +11308,7 @@ static void ios_wow_window_retire( struct ios_wow_window *slot )
     {
         slot->leaked = 1;      /* keep base: the VA is still ours, just dead */
         slot->peb = NULL;
+        slot->owner_teb = 0;
         slot->teb_block = NULL;
         slot->next_free_teb = NULL;
         slot->teb_block_pos = 0;
@@ -11249,16 +11331,19 @@ static void ios_wow_window_mark_released( struct ios_wow_window *slot )
 {
     ULONG_PTR base;
     void *peb_id;
+    uintptr_t owner_teb;
 
     pthread_mutex_lock( &ios_wow_mutex );
-    base   = slot->base;
-    peb_id = slot->peb;
+    base      = slot->base;
+    peb_id    = slot->peb;
+    owner_teb = slot->owner_teb;
     if (base && !slot->leaked && !slot->dead)
     {
         slot->dead          = 1;
         slot->dead_peb      = peb_id;
         slot->released_at   = time( NULL );
         slot->peb           = NULL;
+        slot->owner_teb     = 0;
         slot->teb_block     = NULL;
         slot->next_free_teb = NULL;
         slot->teb_block_pos = 0;
@@ -11266,8 +11351,10 @@ static void ios_wow_window_mark_released( struct ios_wow_window *slot )
     else base = 0;
     pthread_mutex_unlock( &ios_wow_mutex );
     if (base)
-        dprintf( 2, "[wow-window] slot %d B=%p released (owner peb=%p exited); torn down when the "
-                    "next 32-bit process starts\n", (int)(slot - ios_wow_windows), (void *)base, peb_id );
+        dprintf( 2, "[wow-window] slot %d B=%p released (owner peb=%p owner_teb=0x%llx exited); "
+                    "torn down when the next 32-bit process starts\n",
+                 (int)(slot - ios_wow_windows), (void *)base, peb_id,
+                 (unsigned long long)owner_teb );
 }
 
 /* Release the window owned by the calling thread's pseudo-process, from that
