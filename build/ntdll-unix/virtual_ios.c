@@ -9814,6 +9814,9 @@ static pthread_mutex_t ios_wow_mutex = PTHREAD_MUTEX_INITIALIZER;
  * back to it through a stale PEB.  The refusal is per thread, not per slot:
  * the old worker threads still need their own PEB lookup to finish. */
 static __thread ULONG_PTR ios_wow_refused_base;
+/* A dead slot still serves the worker threads whose TEBs are inside it.  Log
+ * that once per thread and base, not on every allocation. */
+static __thread ULONG_PTR ios_wow_dead_logged;
 extern int ios_thread_registry_range_busy( uintptr_t base, uintptr_t size );
 
 /* Set once the session can have a 32-bit process; see the LAZY note above. */
@@ -9945,6 +9948,26 @@ static struct ios_wow_window *ios_wow_slot_current(void)
         slot->base != ios_wow_refused_base &&
         cur_teb && cur_teb >= slot->base && cur_teb < slot->base + IOS_WOW_WINDOW_SIZE)
         return slot;
+    /* A released slot is dead for new processes, but its own worker threads
+     * still run with TEBs inside it.  They must keep resolving the window, or
+     * their allocations fall back to the unmapped 32-bit range.  A new boot
+     * thread has no TEB inside the old window, so it cannot match here. */
+    for (i = 0; i < n; i++)
+        if (ios_wow_windows[i].base && !ios_wow_windows[i].leaked &&
+            ios_wow_windows[i].dead && cur_teb &&
+            cur_teb >= ios_wow_windows[i].base &&
+            cur_teb < ios_wow_windows[i].base + IOS_WOW_WINDOW_SIZE)
+        {
+            if (ios_wow_dead_logged != ios_wow_windows[i].base)
+            {
+                dprintf( 2, "[wow-window] dead slot B=%p still serves TEB=0x%llx "
+                            "(owner peb=%p exited)\n",
+                         (void *)ios_wow_windows[i].base, (unsigned long long)cur_teb,
+                         ios_wow_windows[i].dead_peb );
+                ios_wow_dead_logged = ios_wow_windows[i].base;
+            }
+            return &ios_wow_windows[i];
+        }
     for (i = 0; i < n; i++)
         if (ios_wow_windows[i].base && !ios_wow_windows[i].leaked &&
             !ios_wow_windows[i].dead &&
@@ -10002,7 +10025,16 @@ static unsigned ios_wow_live_window_count(void)
 ULONG_PTR ios_wow_base_for_peb( void *peb_id )
 {
     struct ios_wow_window *slot = ios_wow_slot_for_peb( peb_id );
-    return slot ? slot->base : 0;
+    unsigned i;
+
+    if (slot) return slot->base;
+    /* A released slot keeps its dead PEB so remote queries can still find the
+     * window while the process's worker threads are alive. */
+    for (i = 0; i < ios_wow_window_count; i++)
+        if (ios_wow_windows[i].base && !ios_wow_windows[i].leaked &&
+            ios_wow_windows[i].dead && ios_wow_windows[i].dead_peb == peb_id)
+            return ios_wow_windows[i].base;
+    return 0;
 }
 
 ULONG_PTR ios_wow_base(void)
