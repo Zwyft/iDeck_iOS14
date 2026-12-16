@@ -7496,6 +7496,24 @@ static int fex_arena_covers( const void *limit_low, const void *limit_high )
     return 0;
 }
 
+/* Does an allocation request [limit_low, limit_high] (inclusive max address,
+ * or the clamped exclusive end) ask for the FEX host band around the published
+ * arena?  Unlike fex_arena_covers() this does not depend on the exact raw
+ * Hi address (WOW64 asks for 0xeffffffff, the clamped window ends at
+ * 0xf00000000), so map_view uses it to tag ownership for reclaim. */
+static int ios_fex_host_request( ULONG_PTR lo, ULONG_PTR hi )
+{
+    ULONG_PTR ab = ios_fex_arena_base_unix, ae = ios_fex_arena_end_unix;
+
+    if (!ab || ae <= ab || !lo) return 0;
+    if (lo >= ab && lo < ae && hi && hi <= ae) return 1;  /* inside the arena */
+    if (lo == 0x0c00000000ULL && (hi == 0x0effffffffULL || hi == 0x0f00000000ULL) &&
+        lo <= ab && hi >= ae) return 1;                  /* WOW64 48-60 GB band */
+    if (lo == 0x7c00000000ULL && (hi == 0x7fffffffffULL || hi == 0x8000000000ULL) &&
+        lo < ab && hi >= ae) return 1;                   /* hardware 0x7c-0x80 band */
+    return 0;
+}
+
 struct builtin_module
 {
     struct list  entry;
@@ -7515,6 +7533,7 @@ struct file_view
     size_t        size;          /* size in bytes */
     unsigned int  protect;       /* protection for all pages at allocation time and SEC_* flags */
     unsigned int  ios_flags;     /* IOS_VIEW_* */
+    void         *ios_owner;     /* FEX host view owner PEB, NULL for other views */
 };
 #define IOS_VIEW_QUARANTINED 0x4   /* a dead thread's stack held by the stack quarantine */
 
@@ -11213,9 +11232,10 @@ void __attribute__((weak)) d3d9_native_window_teardown( unsigned long window_bas
  * Runs at the top of ios_wow_window_reserve(), on the booting thread of the
  * next 32-bit pseudo-process, with no lock held.  At exit the dying thread is
  * still standing on its own TEB inside the window it would be unmapping. */
-static void ios_wow_reclaim_dead_windows(void)
+static int ios_wow_reclaim_dead_windows(void)
 {
     unsigned i;
+    int torn = 0;
 
     for (i = 0; i < IOS_WOW_MAX_WINDOWS; i++)
     {
@@ -11305,7 +11325,9 @@ static void ios_wow_reclaim_dead_windows(void)
             }
         }
         pthread_mutex_unlock( &ios_wow_mutex );
+        torn++;
     }
+    return torn;
 }
 
 /***********************************************************************
@@ -14213,6 +14235,7 @@ static NTSTATUS create_view( struct file_view **view_ret, void *base, size_t siz
     view->size    = size;
     view->protect = vprot;
     view->ios_flags = 0;
+    view->ios_owner = NULL;
     if (use_kernel_writewatch) vprot &= ~VPROT_WRITEWATCH;
     set_page_vprot( base, size, vprot );
 
@@ -14285,6 +14308,36 @@ static void ios_jit_purge_window( ULONG_PTR base, ULONG_PTR size )
              (void *)base, maps, aliases );
 }
 
+
+/* Free every FEX host view owned by dead_peb, in batches so the rb tree is
+ * never walked while it is edited.  virtual_mutex must be held. */
+static unsigned ios_fex_reclaim_dead_views( void *dead_peb, size_t *bytes_out )
+{
+    struct file_view *batch[256];
+    struct file_view *view;
+    unsigned fex_deleted = 0, n, i;
+    size_t fex_bytes = 0;
+
+    if (!dead_peb) return 0;
+    do
+    {
+        n = 0;
+        WINE_RB_FOR_EACH_ENTRY( view, &views_tree, struct file_view, entry )
+        {
+            if (view->ios_owner != dead_peb) continue;
+            batch[n++] = view;
+            if (n == ARRAY_SIZE(batch)) break;
+        }
+        for (i = 0; i < n; i++)
+        {
+            fex_bytes += batch[i]->size;
+            delete_view( batch[i] );
+        }
+        fex_deleted += n;
+    } while (n == ARRAY_SIZE(batch));
+    if (bytes_out) *bytes_out = fex_bytes;
+    return fex_deleted;
+}
 
 /***********************************************************************
  *           ios_wow_window_teardown
@@ -14390,6 +14443,21 @@ static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned gua
         for (i = 0; i < n; i++) delete_view( batch[i] );
         deleted += n;
     } while (n == ARRAY_SIZE(batch));
+
+    /* 1b. FEX host views owned by the dead process live in the FEX band, not
+     * inside the 4 GB window, so step 1 cannot see them.  Free every view this
+     * PEB tagged in map_view; a CEF respawn otherwise leaks a full FEX thread
+     * set per attempt until the band is exhausted. */
+    if (dead_peb)
+    {
+        size_t fex_bytes = 0;
+        unsigned fex_deleted = ios_fex_reclaim_dead_views( dead_peb, &fex_bytes );
+
+        if (fex_deleted)
+            dprintf( 2, "[wow-window] teardown B=%p (owner peb=%p): freed %u FEX host view(s), %llu MB "
+                        "owned by the dead process\n",
+                     (void *)base, dead_peb, fex_deleted, (unsigned long long)(fex_bytes >> 20) );
+    }
 
     /* 2. pages_vprot for the whole range (delete_view cleared the covered
      *    pages; this catches anything that was never a view) */
@@ -20150,6 +20218,26 @@ static NTSTATUS map_view( struct file_view **view_ret, void *base, size_t size,
 done:
     status = create_view( view_ret, ptr, size, vprot );
     if (status != STATUS_SUCCESS) unmap_area( ptr, size );
+#ifdef WINE_IOS
+    else
+    {
+        /* A FEX host allocation in the emulator band belongs to the calling
+         * pseudo-process.  Tag it so the dead process's window teardown can
+         * free it; otherwise every exited helper's ThreadState, CallRetStack,
+         * Lookup_L1, OpDispatcher, Frontend and rpmalloc spans stay mapped
+         * until the 8-12 GB band is full and no new FEX thread can start. */
+        void *owner = ios_jit_current_peb();
+        int fex_band = ios_fex_host_request( limit_low, limit_high );
+
+        if (!fex_band && ios_fex_arena_base_unix &&
+            (ULONG_PTR)ptr >= ios_fex_arena_base_unix &&
+            (ULONG_PTR)ptr + size <= ios_fex_arena_end_unix)
+            fex_band = 1;
+        if (owner && fex_band &&
+            !(vprot & (SEC_IMAGE | SEC_FILE | VPROT_SYSTEM | VPROT_PLACEHOLDER)))
+            (*view_ret)->ios_owner = owner;
+    }
+#endif
     return status;
 }
 
@@ -21739,6 +21827,7 @@ static NTSTATUS remove_pages_from_view( struct file_view *view, char *base, size
         new_view->size    = (char *)view->base + view->size - (char *)new_view->base;
         new_view->protect = view->protect;
         new_view->ios_flags = view->ios_flags;
+        new_view->ios_owner = view->ios_owner;
 
         unregister_view( view );
         view->size = base - (char *)view->base;
@@ -26851,6 +26940,18 @@ static NTSTATUS allocate_virtual_memory( void **ret, SIZE_T *size_ptr, ULONG typ
 
     ios_alloc_ec_code = 0;
     server_leave_uninterrupted_section( &virtual_mutex, &sigset );
+
+#ifdef WINE_IOS
+    if (status == STATUS_NO_MEMORY &&
+        ios_fex_host_request( limit_low, limit_high ) &&
+        ios_wow_reclaim_dead_windows() > 0)
+    {
+        dprintf( 2, "[wow-window] FEX host allocation %p+0x%lx hit NO_MEMORY; reclaimed dead window(s), retrying\n",
+                 base, (unsigned long)size );
+        return allocate_virtual_memory( ret, size_ptr, type, protect, limit_low, limit_high,
+                                        align, attributes );
+    }
+#endif
 
     if (status == STATUS_SUCCESS)
     {

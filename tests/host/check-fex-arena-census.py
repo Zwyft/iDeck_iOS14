@@ -21,6 +21,143 @@ assert 'get_page_vprot( (void *)p )' in body
 for mutation in ('mprotect(', 'munmap(', 'VirtualFree(', 'malloc(', 'calloc(', 'mach_vm_read', '->base['):
     assert mutation not in body
 
+# FEX host views in the arena/band are owned by the pseudo-process that asked
+# for them and freed when its dead window is torn down.
+view_def = source[source.index('struct file_view\n{'):]
+view_def = view_def[:view_def.index('\n};')]
+assert 'void         *ios_owner;' in view_def
+create = source[source.index('static NTSTATUS create_view('):]
+create = create[:create.index('\n}\n')]
+assert 'view->ios_owner = NULL;' in create
+split = source[source.index('static NTSTATUS remove_pages_from_view('):]
+split = split[:split.index('\n}\n')]
+assert 'new_view->ios_owner = view->ios_owner;' in split
+mv = source[source.index('static NTSTATUS map_view('):]
+mv = mv[:mv.index('\n}\n')]
+assert 'ios_fex_host_request( limit_low, limit_high )' in mv
+assert 'fex_arena_covers( (void *)limit_low, (void *)limit_high )' not in mv
+assert '(*view_ret)->ios_owner = owner;' in mv
+teardown = source[source.index('static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned guard_owned )\n{'):]
+teardown = teardown[:teardown.index('\n}\n')]
+assert 'ios_fex_reclaim_dead_views( dead_peb, &fex_bytes )' in teardown
+assert 'freed %u FEX host view(s)' in teardown
+fex_views = source[source.index('static unsigned ios_fex_reclaim_dead_views('):]
+fex_views = fex_views[:fex_views.index('\n}\n') + 2]
+assert 'view->ios_owner != dead_peb' in fex_views and 'delete_view( batch[i] );' in fex_views
+assert 'return fex_deleted;' in fex_views
+reclaim = source[source.index('static int ios_wow_reclaim_dead_windows('):]
+reclaim = reclaim[:reclaim.index('\n}\n')]
+assert 'return torn;' in reclaim
+alloc = source[source.index('static NTSTATUS allocate_virtual_memory('):]
+alloc = alloc[:alloc.index('\n}\n')]
+assert 'ios_wow_reclaim_dead_windows() > 0' in alloc and 'return allocate_virtual_memory(' in alloc
+
+owner = source[source.index('static int ios_fex_host_request('):]
+owner = owner[:owner.index('\n}\n') + 2]
+owner_harness = r'''
+#include <stdint.h>
+#include <stdio.h>
+typedef uintptr_t ULONG_PTR;
+static ULONG_PTR ios_fex_arena_base_unix, ios_fex_arena_end_unix;
+''' + owner + r'''
+int main(void)
+{
+    ios_fex_arena_base_unix = 0xc59000000ULL;
+    ios_fex_arena_end_unix  = 0xe59000000ULL;
+    if (!ios_fex_host_request(0xc00000000ULL, 0xeffffffffULL)) return 1;
+    if (!ios_fex_host_request(0xc00000000ULL, 0xf00000000ULL)) return 2;
+    if (!ios_fex_host_request(0xc59000000ULL, 0xe58ffffffULL)) return 3;
+    if (!ios_fex_host_request(0xc59000000ULL, 0xe59000000ULL)) return 4;
+    if (ios_fex_host_request(0x500000000ULL, 0x5ffffffffULL)) return 5;
+    if (ios_fex_host_request(0, 0xeffffffffULL)) return 6;
+    if (ios_fex_host_request(0x100000000ULL, 0xfffffffffULL)) return 7;
+    ios_fex_arena_base_unix = 0x7d00000000ULL;
+    ios_fex_arena_end_unix  = 0x7e00000000ULL;
+    if (!ios_fex_host_request(0x7c00000000ULL, 0x7fffffffffULL)) return 8;
+    if (ios_fex_host_request(0x7c00000000ULL, 0x7c00000000ULL)) return 9;
+    puts("PASS: FEX host request classification");
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='fex-host-owner-') as temp:
+    temp = Path(temp)
+    path = temp / 'owner.c'
+    path.write_text(owner_harness)
+    exe = temp / 'owner'
+    subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-Wall', '-Wextra', '-Werror',
+                    str(path), '-o', str(exe)], check=True)
+    result = subprocess.check_output([str(exe)], text=True)
+    assert 'PASS: FEX host request classification' in result
+
+views_harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
+struct rb_entry { int unused; };
+struct file_view { struct rb_entry entry; void *base; size_t size; void *ios_owner; int deleted; };
+#define VIEWS_MAX 400
+static struct { struct file_view *entries[VIEWS_MAX]; unsigned count; } views_tree;
+#define WINE_RB_FOR_EACH_ENTRY(v,t,type,field) \
+ for (unsigned iter = 0; iter < (t)->count && ((v) = (t)->entries[iter], 1); ++iter)
+static struct file_view view_pool[VIEWS_MAX];
+static unsigned delete_calls;
+static void delete_view(struct file_view *v)
+{
+    assert(!v->deleted);
+    v->deleted = 1;
+    delete_calls++;
+    unsigned idx = 0;
+    while (idx < views_tree.count && views_tree.entries[idx] != v) idx++;
+    assert(idx < views_tree.count);
+    for (; idx + 1 < views_tree.count; idx++) views_tree.entries[idx] = views_tree.entries[idx + 1];
+    views_tree.count--;
+}
+''' + fex_views + r'''
+static void add_view(unsigned idx, void *owner, size_t size)
+{
+    struct file_view *v = &view_pool[idx];
+    *v = (struct file_view){ .size = size, .ios_owner = owner };
+    views_tree.entries[views_tree.count++] = v;
+}
+int main(void)
+{
+    void *dead = (void *)0x900310000ULL;
+    void *live = (void *)0xa00310000ULL;
+    for (unsigned i = 0; i < 300; i++) add_view(i, dead, 0x100000 + (size_t)i * 4096);
+    for (unsigned i = 300; i < 310; i++) add_view(i, (i % 2) ? live : NULL, 0x800000 + i);
+    size_t bytes = 123;
+    unsigned n = ios_fex_reclaim_dead_views(dead, &bytes);
+    if (n != 300) return 1;
+    size_t want = 0;
+    for (unsigned i = 0; i < 300; i++) want += 0x100000 + (size_t)i * 4096;
+    if (bytes != want) return 2;
+    if (delete_calls != 300) return 3;
+    if (views_tree.count != 10) return 4;
+    for (unsigned i = 0; i < views_tree.count; i++)
+    {
+        if (views_tree.entries[i]->ios_owner == dead) return 5;
+        if (views_tree.entries[i]->deleted) return 6;
+    }
+    if (ios_fex_reclaim_dead_views(NULL, NULL) != 0) return 7;
+    if (delete_calls != 300 || views_tree.count != 10) return 8;
+    bytes = 123;
+    if (ios_fex_reclaim_dead_views(dead, &bytes) != 0 || bytes != 0) return 9;
+    puts("PASS: dead-PEB FEX view reclaim");
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='fex-view-reclaim-') as temp:
+    temp = Path(temp)
+    path = temp / 'views.c'
+    path.write_text(views_harness)
+    exe = temp / 'views'
+    subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-Wall', '-Wextra', '-Werror',
+                    str(path), '-o', str(exe)], check=True)
+    result = subprocess.check_output([str(exe)], text=True)
+    assert 'PASS: dead-PEB FEX view reclaim' in result
+
 harness = r'''
 #include <assert.h>
 #include <stdarg.h>
@@ -161,5 +298,6 @@ with tempfile.TemporaryDirectory(prefix='fex-arena-census-') as temp:
             assert 'other_sizes views=8 reserved=0x124000 committed=0x0' in result
             assert len(result.strip().splitlines()) == 34
         if case == 7:
-            assert 'failed_range=0x7d00008000..0x7d00010000' in summary
+            m = re.search(r'failed_range=0x?([0-9a-fA-F]+)\.\.0x?([0-9a-fA-F]+)', summary)
+            assert m and int(m.group(1), 16) == 0x7d00008000 and int(m.group(2), 16) == 0x7d00010000, summary
 print('PASS: live census clipping, committed accounting, alignment, overlaps, overflow, bucket/output cap and failure-only integration')
