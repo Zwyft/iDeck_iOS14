@@ -162,6 +162,9 @@ static int child_window;
 static ULONG_PTR child_parent, child_new;
 static NTSTATUS child_status;
 static int translate_mode, ldr_init_mode;
+static ULONG_PTR failed_owner_base, failed_seen_base, failed_next_base;
+static NTSTATUS failed_next_status;
+static int failed_next_new;
 static ULONG_PTR tr_low, tr_high, tr_big_low, tr_big_high;
 static ULONG_PTR tr_zero_low, tr_zero_high, tr_host_low, tr_host_high;
 static ULONG_PTR ldr_parent_base, ldr_child_base, ldr_parent_block, ldr_child_block;
@@ -281,6 +284,23 @@ static void run_proc( int release ) {
     done = 0;
     pthread_create( &t, NULL, proc, release ? (void *)1 : NULL );
     pthread_mutex_lock( &gate ); while (!done) pthread_cond_wait( &cond, &gate ); pthread_mutex_unlock( &gate ); }
+static void *failed_owner_proc( void *arg ) {
+    (void)arg;
+    current_teb = NULL;                       /* boot gap: no TEB yet */
+    last_status = ios_wow_window_reserve();
+    failed_owner_base = ios_wow_base();
+    ios_wow_window_bind( (void *)0x55aa0000 );
+    fake_current_peb = (void *)0x55aa0000;
+    return NULL;
+}
+static void *failed_boot_proc( void *arg ) {
+    (void)arg;
+    current_teb = NULL;                       /* child TEB never published */
+    fake_current_peb = (void *)0x55aa0000;    /* stale parent PEB */
+    ios_wow_window_release_current();
+    failed_seen_base = ios_wow_base();
+    return NULL;
+}
 
 int main( int argc, char **argv ) {
     const char *mode = argv[1];
@@ -335,6 +355,24 @@ int main( int argc, char **argv ) {
         printf( "child-window parent=%llx status=%x child=%llx\n",
                 (unsigned long long)child_parent, (unsigned)child_status,
                 (unsigned long long)child_new );
+        return 0;
+    }
+    if (!strcmp( mode, "failed-release" )) {
+        pthread_t t;
+        int before;
+        pthread_create( &t, NULL, failed_owner_proc, NULL );
+        pthread_join( t, NULL );
+        pthread_create( &t, NULL, failed_boot_proc, NULL );
+        pthread_join( t, NULL );
+        before = mmap_calls;
+        run_proc( 0 );
+        failed_next_base = last_base;
+        failed_next_status = last_status;
+        failed_next_new = mmap_calls - before;
+        printf( "failed-release owner=%llx seen=%llx next_status=%x next=%llx new_mappings=%d\n",
+                (unsigned long long)failed_owner_base, (unsigned long long)failed_seen_base,
+                (unsigned)failed_next_status, (unsigned long long)failed_next_base,
+                failed_next_new );
         return 0;
     }
     if (!strcmp( mode, "translate" )) {
@@ -554,6 +592,16 @@ with tempfile.TemporaryDirectory() as t:
     assert m and m.group(1) != m.group(2), out + err
     assert "(child)" in err, err
     print("PASS: a 32-bit child boot with the parent's live TEB/PEB gets its own window")
+
+    out, err = run(exe, "failed-release", TABLET)
+    m = re.search(r"failed-release owner=(\w+) seen=(\w+) next_status=(\w+) next=(\w+) new_mappings=(\d+)\n", out)
+    assert m, out + err
+    assert int(m.group(2), 16) == 0, out + err
+    assert m.group(3) == "0", out + err
+    assert m.group(1) != m.group(4), out + err
+    assert m.group(5) == "1", out + err
+    assert "released (owner" not in err, err
+    print("PASS: a failed child boot cannot release another live window's slot")
 
     out, err = run(exe, "translate", TABLET)
     m = re.search(r"translate base=(\w+) low=(\w+) high=(\w+) big_low=(\w+) big_high=(\w+) "

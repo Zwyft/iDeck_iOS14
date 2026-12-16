@@ -1243,6 +1243,15 @@ static DECLSPEC_NORETURN void pthread_exit_wrapper( int status )
             ios_thread_died( (unsigned)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueThread );
         }
     }
+    {
+        /* A pseudo-process killed by the server never reaches
+         * process_exit_wrapper.  Count its threads and release its window,
+         * fd cache and proc socket when the last one exits here.  This runs
+         * after the last TEB access above so the next reserve cannot reclaim
+         * and replace the window while this thread is still reading its TEB. */
+        extern void ios_proc_thread_exit( void *peb );
+        ios_proc_thread_exit( NtCurrentTeb()->Peb );
+    }
     pthread_exit( UIntToPtr(status) );
 }
 
@@ -1831,10 +1840,16 @@ static NTSTATUS WINAPI ios_steam_ui_original_create_thread( HANDLE *handle, ACCE
     pthread_attr_setstack( &pthread_attr, thread_data->kernel_stack, kernel_stack_size );
     pthread_attr_setguardsize( &pthread_attr, 0 );
     pthread_attr_setscope( &pthread_attr, PTHREAD_SCOPE_SYSTEM ); /* force creating a kernel thread */
+    {
+        extern void ios_proc_thread_add( void *peb );
+        ios_proc_thread_add( teb->Peb );
+    }
     InterlockedIncrement( &nb_threads );
     ios_steam_ui_thread_stage="pthread";
     if ((pthread_err = pthread_create( &pthread_id, &pthread_attr, (void * (*)(void *))start_thread, teb )))
     {
+        extern void ios_proc_thread_drop( void *peb );
+        ios_proc_thread_drop( teb->Peb );
         InterlockedDecrement( &nb_threads );
         virtual_free_teb( teb );
         status = STATUS_NO_MEMORY;

@@ -185,8 +185,11 @@ static struct ios_proc_socket
     void *peb;      /* NULL = free slot */
     int fd;         /* this pseudo-process's master socket to wineserver */
     BOOL exiting;   /* per-process process_exiting flag */
+    LONG threads;   /* live Wine threads of this pseudo-process */
+    int  child_slot;/* process_ios.c ios_child_slots index, -1 = none */
 } ios_proc_sockets[IOS_MAX_PROC_SOCKETS];
 static int ios_proc_socket_count = 0;
+static pthread_mutex_t ios_proc_sockets_lock = PTHREAD_MUTEX_INITIALIZER;
 /* madeira-bcd: PEBs of exited child pseudo-processes (ios_peb_is_dead). */
 #define IOS_DEAD_PEB_MAX 64
 static void * volatile ios_dead_pebs[IOS_DEAD_PEB_MAX];
@@ -245,6 +248,15 @@ struct ios_fdt_ent
 static struct ios_fdt_ent ios_fdt[IOS_FDT_MAX];
 static unsigned int ios_fdt_gen;
 
+/* GetCurrentThreadId() dereferences NtCurrentTeb()->ClientId.UniqueThread.
+ * Teardown of a dead 32-bit window runs on the next child's boot thread
+ * before its TEB is published, so NtCurrentTeb() is NULL there. */
+static unsigned int ios_fdt_current_tid(void)
+{
+    TEB *teb = NtCurrentTeb();
+    return teb ? (unsigned int)(ULONG_PTR)teb->ClientId.UniqueThread : 0;
+}
+
 static void ios_fdt_reg( int fd, int kind, void *peb )
 {
     struct ios_fdt_ent *e;
@@ -257,11 +269,11 @@ static void ios_fdt_reg( int fd, int kind, void *peb )
         if (reuse_cap++ < 200)
             wine_log_write("[fdtrace] SILENT-CLOSE fd=%d was %s owner_tid=%04x owner_peb=%p gen=%u; rereg %s tid=%04x peb=%p rev=ml586",
                            fd, ios_fdt_names[e->kind], e->tid, e->peb, e->gen,
-                           ios_fdt_names[kind], (unsigned int)GetCurrentThreadId(), peb);
+                           ios_fdt_names[kind], ios_fdt_current_tid(), peb);
     }
     e->kind = (unsigned char)kind;
     e->prev_kind = 0;
-    e->tid  = (unsigned int)GetCurrentThreadId();
+    e->tid  = ios_fdt_current_tid();
     e->peb  = peb;
     e->gen  = __sync_add_and_fetch( &ios_fdt_gen, 1 );
 }
@@ -295,14 +307,14 @@ static void ios_fdt_note_close( int fd, const char *why, void *dead_peb )
         int cross = (e->peb != dead_peb);
         wine_log_write("[fdtrace]%s close fd=%d why=%s kind=%s owner_tid=%04x owner_peb=%p gen=%u closer_tid=%04x dead_peb=%p rev=ml586",
                        cross ? " CROSS!" : "", fd, why, ios_fdt_names[e->kind],
-                       e->tid, e->peb, e->gen, (unsigned int)GetCurrentThreadId(), dead_peb);
+                       e->tid, e->peb, e->gen, ios_fdt_current_tid(), dead_peb);
         e->prev_kind = e->kind;
         e->kind = FDT_CLOSED;
     }
     else
         wine_log_write("[fdtrace] close fd=%d why=%s untracked%s closer_tid=%04x dead_peb=%p rev=ml586",
                        fd, why, (e->kind == FDT_CLOSED) ? " (prev comm fd)" : "",
-                       (unsigned int)GetCurrentThreadId(), dead_peb);
+                       ios_fdt_current_tid(), dead_peb);
 }
 
 /* victim autopsy: what the ledger knows about a failing comm fd */
@@ -310,25 +322,145 @@ static void ios_fdt_autopsy( const char *what, int fd, int ret, int err )
 {
     struct ios_fdt_ent *e = (fd >= 0 && fd < IOS_FDT_MAX) ? &ios_fdt[fd] : NULL;
     wine_log_write("[fdtrace] VICTIM %s tid=%04x fd=%d ret=%d errno=%d ledger=%s owner_tid=%04x owner_peb=%p gen=%u prev=%s rev=ml586",
-                   what, (unsigned int)GetCurrentThreadId(), fd, ret, err,
+                   what, ios_fdt_current_tid(), fd, ret, err,
                    e ? ios_fdt_names[e->kind] : "oob", e ? e->tid : 0, e ? e->peb : NULL,
                    e ? e->gen : 0, e ? ios_fdt_names[e->prev_kind] : "oob");
 }
 
+static void ios_release_dead_process_state( void *dead_peb, int terminated )
+{
+    extern void ios_fd_cache_release( void *peb );
+    extern void ios_jit_reclaim_process( void *peb );
+    extern void ios_subfloor_release_owner( void *owner );
+    extern void ios_wow_window_release( void *peb );
+    extern void ios_wow_window_release_terminated( void *peb );
+    extern void ios_exe_win_mark_ready( void *peb );
+
+    if (!dead_peb) return;
+    ios_dead_pebs[__sync_fetch_and_add( &ios_dead_peb_next, 1 ) % IOS_DEAD_PEB_MAX] = dead_peb;
+    ios_fd_cache_release( dead_peb );
+    ios_subfloor_release_owner( dead_peb );
+    ios_jit_reclaim_process( dead_peb );
+    if (terminated) ios_wow_window_release_terminated( dead_peb );
+    else ios_wow_window_release( dead_peb );
+    ios_exe_win_mark_ready( dead_peb );
+}
+
+static void ios_cleanup_terminated_process( void *dead_peb, int fd, int child_slot )
+{
+    extern void ios_child_slot_release( int slot );
+
+    if (!dead_peb) return;
+    wine_log_write("[Wine ntdll/server] terminated process cleanup: peb=%p fd_socket=%d",
+                   dead_peb, fd);
+    if (fd >= 0)
+    {
+        ios_fdt_note_close( fd, "terminated-master", dead_peb );
+        close( fd );
+    }
+    if (child_slot >= 0) ios_child_slot_release( child_slot );
+    ios_release_dead_process_state( dead_peb, 1 );
+}
+
 static void ios_register_proc_socket(void *peb_id, int fd)
 {
-    int idx = __sync_fetch_and_add(&ios_proc_socket_count, 1);
-    if (idx >= IOS_MAX_PROC_SOCKETS)
+    int idx = -1, i, n;
+
+    pthread_mutex_lock( &ios_proc_sockets_lock );
+    n = ios_proc_socket_count;
+    if (n > IOS_MAX_PROC_SOCKETS) n = IOS_MAX_PROC_SOCKETS;
+    for (i = 0; i < n; i++)
+        if (!ios_proc_sockets[i].peb) { idx = i; break; }
+    if (idx < 0)
     {
-        wine_log_write("[Wine child] proc-socket table FULL (%d)!", idx);
-        return;
+        if (n >= IOS_MAX_PROC_SOCKETS)
+        {
+            pthread_mutex_unlock( &ios_proc_sockets_lock );
+            wine_log_write("[Wine child] proc-socket table FULL (%d)!", n);
+            return;
+        }
+        idx = n;
     }
     ios_fdt_reg( fd, FDT_MASTER, peb_id );
+    {
+        extern int ios_child_current_slot(void);
+        ios_proc_sockets[idx].child_slot = ios_child_current_slot();
+    }
     ios_proc_sockets[idx].fd = fd;
     ios_proc_sockets[idx].exiting = FALSE;
+    ios_proc_sockets[idx].threads = 1;   /* boot thread */
     { int d; for (d = 0; d < IOS_DEAD_PEB_MAX; d++) if (ios_dead_pebs[d] == peb_id) ios_dead_pebs[d] = NULL; }
     __sync_synchronize();
     ios_proc_sockets[idx].peb = peb_id;
+    if (idx == ios_proc_socket_count) ios_proc_socket_count = idx + 1;
+    pthread_mutex_unlock( &ios_proc_sockets_lock );
+}
+
+void ios_proc_thread_add( void *peb )
+{
+    int i, n;
+
+    if (!peb) return;
+    pthread_mutex_lock( &ios_proc_sockets_lock );
+    n = ios_proc_socket_count;
+    if (n > IOS_MAX_PROC_SOCKETS) n = IOS_MAX_PROC_SOCKETS;
+    for (i = 0; i < n; i++)
+        if (ios_proc_sockets[i].peb == peb)
+        {
+            __sync_add_and_fetch( &ios_proc_sockets[i].threads, 1 );
+            break;
+        }
+    pthread_mutex_unlock( &ios_proc_sockets_lock );
+}
+
+void ios_proc_thread_drop( void *peb )
+{
+    int i, n;
+
+    if (!peb) return;
+    pthread_mutex_lock( &ios_proc_sockets_lock );
+    n = ios_proc_socket_count;
+    if (n > IOS_MAX_PROC_SOCKETS) n = IOS_MAX_PROC_SOCKETS;
+    for (i = 0; i < n; i++)
+        if (ios_proc_sockets[i].peb == peb)
+        {
+            if (ios_proc_sockets[i].threads > 0) ios_proc_sockets[i].threads--;
+            break;
+        }
+    pthread_mutex_unlock( &ios_proc_sockets_lock );
+}
+
+/* Called from pthread_exit_wrapper on every Wine thread exit.  A process
+ * terminated by the server closes all its threads' server pipes; when its
+ * last thread exits here, run the cleanup process_exit_wrapper would have
+ * done so its guest window and fd cache are released instead of leaking. */
+void ios_proc_thread_exit( void *peb )
+{
+    int i, n, fd = -1, child_slot = -1;
+    void *dead_peb = NULL;
+
+    if (!peb) return;
+    pthread_mutex_lock( &ios_proc_sockets_lock );
+    n = ios_proc_socket_count;
+    if (n > IOS_MAX_PROC_SOCKETS) n = IOS_MAX_PROC_SOCKETS;
+    for (i = 0; i < n; i++)
+        if (ios_proc_sockets[i].peb == peb)
+        {
+            if (ios_proc_sockets[i].threads > 0) ios_proc_sockets[i].threads--;
+            if (ios_proc_sockets[i].threads == 0)
+            {
+                dead_peb = ios_proc_sockets[i].peb;
+                fd = ios_proc_sockets[i].fd;
+                child_slot = ios_proc_sockets[i].child_slot;
+                ios_proc_sockets[i].peb = NULL;
+                ios_proc_sockets[i].fd = -1;
+                ios_proc_sockets[i].exiting = FALSE;
+                ios_proc_sockets[i].child_slot = -1;
+            }
+            break;
+        }
+    pthread_mutex_unlock( &ios_proc_sockets_lock );
+    if (dead_peb) ios_cleanup_terminated_process( dead_peb, fd, child_slot );
 }
 
 /* madeira-bcd: is this the PEB of a child pseudo-process that has exited? A
@@ -4698,50 +4830,31 @@ void process_exit_wrapper( int status )
     int i = ios_proc_socket_index();
     if (i >= 0)
     {
-        extern void ios_jit_reclaim_process( void *peb );
         extern void ios_retire_own_fixed_base_image( void *peb );
         void *dead_peb = ios_proc_sockets[i].peb;
+        int fd = ios_proc_sockets[i].fd;
         wine_log_write("[Wine ntdll/server] process_exit_wrapper(%d): closing child fd_socket=%d",
-                       status, ios_proc_sockets[i].fd);
+                       status, fd);
         /* ml987: hand back the fixed-base main image BEFORE the socket closes.
          * NtUnmapViewOfSection needs a live server connection, and this is the
          * last moment we have one while still on the owning process's thread. */
         ios_retire_own_fixed_base_image( dead_peb );
-        ios_fdt_note_close( ios_proc_sockets[i].fd, "exit-master", dead_peb );
-        close( ios_proc_sockets[i].fd );
-        ios_proc_sockets[i].peb = NULL;
-        ios_dead_pebs[__sync_fetch_and_add( &ios_dead_peb_next, 1 ) % IOS_DEAD_PEB_MAX] = dead_peb;
-        /* ml571: drop this pseudo-process's fd cache and close what it held.
-         * Must happen on the SAME identity used to key it, and before the JIT
-         * reclaim below reuses anything. */
+        ios_fdt_note_close( fd, "exit-master", dead_peb );
+        close( fd );
+        pthread_mutex_lock( &ios_proc_sockets_lock );
+        if (ios_proc_sockets[i].peb == dead_peb)
         {
-            extern void ios_fd_cache_release( void *peb );
-            ios_fd_cache_release( dead_peb );
+            ios_proc_sockets[i].peb = NULL;
+            ios_proc_sockets[i].fd = -1;
+            ios_proc_sockets[i].exiting = FALSE;
+            ios_proc_sockets[i].threads = 0;
+            ios_proc_sockets[i].child_slot = -1;
         }
-        {   /* ml1205: its ml938 sub-floor windows go with it */
-            extern void ios_subfloor_release_owner( void *owner );
-            ios_subfloor_release_owner( dead_peb );
-        }
-        /* Task #25: release this pseudo-process's JIT pool allocations
-         * (module copies, trampolines, FEX CodeBuffers). Children only —
-         * the session (else-branch) lives as long as the app. Reuse is
-         * grace-delayed inside the allocator for laggard exit threads. */
-        ios_jit_reclaim_process( dead_peb );
-        /* and its guest window, if it had one.  Here rather
-         * than only in ios_child_thread_entry because THIS is the chokepoint
-         * every pseudo-process exit reaches, on whichever thread called
-         * ExitProcess — a guest worker thread that ends the process does not
-         * return to the boot thread's setjmp at all.  Keyed by the dying PEB,
-         * not by the calling thread.  Nothing is unmapped here; see
+        pthread_mutex_unlock( &ios_proc_sockets_lock );
+        /* Drop this pseudo-process's fd cache, sub-floor windows, JIT pool
+         * allocations and guest window.  Nothing is unmapped here; see
          * ios_wow_window_mark_released(). */
-        ios_wow_window_release( dead_peb );
-        /* ml988 phase 2: only now may the retired fixed base be handed on. Until
-         * this point the old generation's pool mappings and FEX translations are
-         * still live, so a new claimant taking the same VA would race them. */
-        {
-            extern void ios_exe_win_mark_ready( void *peb );
-            ios_exe_win_mark_ready( dead_peb );
-        }
+        ios_release_dead_process_state( dead_peb, 0 );
     }
     else
     {

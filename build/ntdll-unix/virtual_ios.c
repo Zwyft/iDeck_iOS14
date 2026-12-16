@@ -9799,6 +9799,7 @@ struct ios_wow_window
                                    borrowed (see ios_wow_window_try). */
     pthread_t  owner;           /* thread that reserved it while peb == NULL */
     uintptr_t  owner_teb;       /* exact TEB of that thread; pthread_t can be reused */
+    uint64_t   owner_token;     /* non-reusable owner identity set at reserve */
     /* per-process TEB block: a WoW process's TEB64/TEB32 pair must live in
      * its own window, so it cannot share the session-wide teb_block. */
     void      *teb_block;
@@ -9818,6 +9819,8 @@ static pthread_mutex_t ios_wow_mutex = PTHREAD_MUTEX_INITIALIZER;
 /* A boot thread that was refused a dying process's window must never resolve
  * back to it through a stale PEB.  The refusal is per thread, not per slot:
  * the old worker threads still need their own PEB lookup to finish. */
+static uint64_t ios_wow_next_owner_token;
+static __thread uint64_t ios_wow_owner_token;
 static __thread ULONG_PTR ios_wow_refused_base;
 /* The window this thread reserved for its own pseudo-process.  A child boot
  * thread can still carry the parent's TEB/PEB, so PEB lookup alone would send
@@ -9968,8 +9971,8 @@ static struct ios_wow_window *ios_wow_slot_current(void)
      * their allocations fall back to the unmapped 32-bit range.  A new boot
      * thread has no TEB inside the old window, so it cannot match here. */
     for (i = 0; i < n; i++)
-        if (ios_wow_windows[i].base && !ios_wow_windows[i].leaked &&
-            ios_wow_windows[i].dead && cur_teb &&
+        if (ios_wow_windows[i].base && ios_wow_windows[i].base != ios_wow_refused_base &&
+            !ios_wow_windows[i].leaked && ios_wow_windows[i].dead && cur_teb &&
             cur_teb >= ios_wow_windows[i].base &&
             cur_teb < ios_wow_windows[i].base + IOS_WOW_WINDOW_SIZE)
         {
@@ -9987,10 +9990,8 @@ static struct ios_wow_window *ios_wow_slot_current(void)
         if (ios_wow_windows[i].base && !ios_wow_windows[i].leaked &&
             !ios_wow_windows[i].dead &&
             ios_wow_windows[i].base != ios_wow_refused_base &&
-            ((ios_wow_windows[i].owner_teb && cur_teb &&
-              ios_wow_windows[i].owner_teb == cur_teb) ||
-             (!ios_wow_windows[i].owner_teb &&
-              pthread_equal( ios_wow_windows[i].owner, pthread_self() ))))
+            ios_wow_windows[i].owner_token &&
+            ios_wow_windows[i].owner_token == ios_wow_owner_token)
             return &ios_wow_windows[i];
     return NULL;
 }
@@ -10003,8 +10004,9 @@ static int ios_wow_slot_is_current_owner( struct ios_wow_window *slot )
 {
     uintptr_t cur_teb = (uintptr_t)NtCurrentTeb();
 
-    if (slot->owner_teb) return cur_teb && slot->owner_teb == cur_teb;
-    return pthread_equal( slot->owner, pthread_self() );
+    if (!slot->owner_token || slot->owner_token != ios_wow_owner_token) return 0;
+    if (!slot->owner_teb) return 1;   /* boot gap before the TEB is published */
+    return cur_teb && slot->owner_teb == cur_teb;
 }
 
 /* Re-arm a live slot for a new pseudo-process after its old owner is gone and
@@ -10017,6 +10019,8 @@ static void ios_wow_slot_reinit( struct ios_wow_window *slot )
     slot->peb           = NULL;
     slot->owner         = pthread_self();
     slot->owner_teb     = (uintptr_t)NtCurrentTeb();
+    ios_wow_owner_token = __sync_add_and_fetch( &ios_wow_next_owner_token, 1 );
+    slot->owner_token   = ios_wow_owner_token;
     slot->teb_block     = NULL;
     slot->next_free_teb = NULL;
     slot->teb_block_pos = 0;
@@ -11295,6 +11299,7 @@ static NTSTATUS ios_wow_window_reserve_impl( int force_new )
             ios_wow_refused_base = slot->base;
             memset( &slot->owner, 0, sizeof(slot->owner) );
             slot->owner_teb = 0;
+            slot->owner_token = 0;
             slot = NULL;   /* take a different slot */
         }
         else
@@ -11341,6 +11346,8 @@ static NTSTATUS ios_wow_window_reserve_impl( int force_new )
     slot->peb           = NULL;
     slot->owner         = pthread_self();
     slot->owner_teb     = (uintptr_t)NtCurrentTeb();
+    ios_wow_owner_token = __sync_add_and_fetch( &ios_wow_next_owner_token, 1 );
+    slot->owner_token   = ios_wow_owner_token;
     slot->teb_block     = NULL;
     slot->next_free_teb = NULL;
     slot->teb_block_pos = 0;
@@ -11417,6 +11424,7 @@ static void ios_wow_window_retire( struct ios_wow_window *slot )
         slot->leaked = 1;      /* keep base: the VA is still ours, just dead */
         slot->peb = NULL;
         slot->owner_teb = 0;
+        slot->owner_token = 0;
         slot->teb_block = NULL;
         slot->next_free_teb = NULL;
         slot->teb_block_pos = 0;
@@ -11435,7 +11443,7 @@ static void ios_wow_window_retire( struct ios_wow_window *slot )
  * but the teardown itself waits for the next 32-bit process (see
  * ios_wow_reclaim_dead_windows): this runs on the dead process's own last
  * thread, which is still standing inside the range. */
-static void ios_wow_window_mark_released( struct ios_wow_window *slot )
+static void ios_wow_window_mark_released( struct ios_wow_window *slot, int immediate )
 {
     ULONG_PTR base;
     void *peb_id;
@@ -11450,9 +11458,10 @@ static void ios_wow_window_mark_released( struct ios_wow_window *slot )
         if (ios_wow_forced_base == base) ios_wow_forced_base = 0;
         slot->dead          = 1;
         slot->dead_peb      = peb_id;
-        slot->released_at   = time( NULL );
+        slot->released_at   = immediate ? 0 : time( NULL );
         slot->peb           = NULL;
         slot->owner_teb     = 0;
+        slot->owner_token   = 0;
         slot->teb_block     = NULL;
         slot->next_free_teb = NULL;
         slot->teb_block_pos = 0;
@@ -11475,7 +11484,7 @@ void ios_wow_window_release_current(void)
     pthread_mutex_lock( &ios_wow_mutex );
     slot = ios_wow_slot_current();
     pthread_mutex_unlock( &ios_wow_mutex );
-    if (slot) ios_wow_window_mark_released( slot );
+    if (slot) ios_wow_window_mark_released( slot, 0 );
 }
 
 /* Abandon the calling thread's window for good — see ios_wow_window_retire(). */
@@ -11496,7 +11505,20 @@ void ios_wow_window_release( void *peb_id )
     pthread_mutex_lock( &ios_wow_mutex );
     slot = ios_wow_slot_for_peb( peb_id );
     pthread_mutex_unlock( &ios_wow_mutex );
-    if (slot) ios_wow_window_mark_released( slot );
+    if (slot) ios_wow_window_mark_released( slot, 0 );
+}
+
+/* The last thread of a server-terminated process just exited: no Wine thread
+ * remains to unwind through the window, so skip the normal exit settle delay
+ * (the registry check in reclaim still protects against any laggard). */
+void ios_wow_window_release_terminated( void *peb_id )
+{
+    struct ios_wow_window *slot;
+
+    pthread_mutex_lock( &ios_wow_mutex );
+    slot = ios_wow_slot_for_peb( peb_id );
+    pthread_mutex_unlock( &ios_wow_mutex );
+    if (slot) ios_wow_window_mark_released( slot, 1 );
 }
 /* ==== end of WoW64 guest windows ==== */
 #else
@@ -11514,6 +11536,7 @@ NTSTATUS ios_wow_window_reserve(void) { return STATUS_NOT_SUPPORTED; }
 NTSTATUS ios_wow_window_reserve_child(void) { return STATUS_NOT_SUPPORTED; }
 void ios_wow_window_bind( void *peb_id ) { }
 void ios_wow_window_release( void *peb_id ) { }
+void ios_wow_window_release_terminated( void *peb_id ) { }
 void ios_wow_window_release_current(void) { }
 void ios_wow_window_retire_current(void) { }
 #endif  /* WINE_IOS */

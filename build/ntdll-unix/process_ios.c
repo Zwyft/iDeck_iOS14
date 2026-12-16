@@ -440,7 +440,7 @@ struct ios_child_args {
  * as long as the game and used to end with it. */
 #define IOS_CHILD_SLOTS 32
 static pthread_mutex_t ios_child_lock = PTHREAD_MUTEX_INITIALIZER;
-static struct { char name[64]; double started; int used; } ios_child_slots[IOS_CHILD_SLOTS];
+static struct { char name[64]; double started; int used; struct ios_child_args *args; } ios_child_slots[IOS_CHILD_SLOTS];
 
 static double ios_child_now(void)
 {
@@ -477,6 +477,7 @@ static int ios_child_slot_take( const UNICODE_STRING *image )
         if (ios_child_slots[i].used) continue;
         ios_child_slots[i].used = 1;
         ios_child_slots[i].started = ios_child_now();
+        ios_child_slots[i].args = NULL;
         memcpy( ios_child_slots[i].name, name, n + 1 );
         slot = i;
         break;
@@ -485,12 +486,54 @@ static int ios_child_slot_take( const UNICODE_STRING *image )
     return slot;
 }
 
-static void ios_child_slot_release( int slot )
+static void ios_child_args_free( struct ios_child_args *args )
+{
+    if (!args) return;
+    free( args->argv );
+    free( args );
+}
+
+static void ios_child_slot_attach( int slot, struct ios_child_args *args )
 {
     if (slot < 0 || slot >= IOS_CHILD_SLOTS) return;
     pthread_mutex_lock( &ios_child_lock );
-    ios_child_slots[slot].used = 0;
+    if (ios_child_slots[slot].used) ios_child_slots[slot].args = args;
     pthread_mutex_unlock( &ios_child_lock );
+}
+
+void ios_child_slot_release( int slot )
+{
+    struct ios_child_args *args = NULL;
+
+    if (slot < 0 || slot >= IOS_CHILD_SLOTS) return;
+    pthread_mutex_lock( &ios_child_lock );
+    if (ios_child_slots[slot].used)
+    {
+        args = ios_child_slots[slot].args;
+        ios_child_slots[slot].args = NULL;
+        ios_child_slots[slot].used = 0;
+    }
+    pthread_mutex_unlock( &ios_child_lock );
+    ios_child_args_free( args );
+}
+
+static void ios_child_args_release( int slot, struct ios_child_args *args )
+{
+    if (slot >= 0 && slot < IOS_CHILD_SLOTS)
+    {
+        pthread_mutex_lock( &ios_child_lock );
+        if (ios_child_slots[slot].args == args) ios_child_slots[slot].args = NULL;
+        ios_child_slots[slot].used = 0;
+        pthread_mutex_unlock( &ios_child_lock );
+    }
+    ios_child_args_free( args );
+}
+
+static _Thread_local int ios_child_thread_slot = -1;
+
+int ios_child_current_slot(void)
+{
+    return ios_child_thread_slot;
 }
 
 /* Children still running that are not helpers, started at most max_age
@@ -551,6 +594,8 @@ static void ios_steam_ui_child_event( const struct ios_child_args *args, const c
 static void *ios_child_thread_entry( void *arg )
 {
     struct ios_child_args *args = arg;
+    ios_child_thread_slot = args->slot;
+    ios_child_slot_attach( args->slot, args );
     ios_steam_ui_child_event( args, "start" );
 
     /* An IL-only .NET image without 32BITREQUIRED runs as a native process: the
@@ -624,18 +669,21 @@ static void *ios_child_thread_entry( void *arg )
      * back to the slot is the owner-thread match in ios_wow_slot_current().
      * It is a no-op once the window has been released. */
     ios_wow_window_release_current();
-    ios_child_slot_release( args->slot );
-    free( args->argv );
-    free( args );
-
-    /* Drop our TEB reference before the implicit pthread_exit. This used to
-     * zero raw slot 275, which we squatted without owning: its real owner is
-     * a foreign Apple key whose ObjC destructor would have run on our TEB and
-     * crashed in objc_release (S0 bugs 3+7). We now only publish through our
-     * own key, whose destructor is NULL, so clearing it is all that is left. */
     {
-        extern pthread_key_t ios_teb_tls_key;
-        pthread_setspecific( ios_teb_tls_key, NULL );
+        extern void ios_proc_thread_exit( void *peb );
+        extern void *ios_jit_current_peb(void);
+        void *peb = ios_jit_current_peb();
+        ios_child_args_release( args->slot, args );
+        /* Drop our TEB reference before the implicit pthread_exit. This used to
+         * zero raw slot 275, which we squatted without owning: its real owner is
+         * a foreign Apple key whose ObjC destructor would have run on our TEB and
+         * crashed in objc_release (S0 bugs 3+7). We now only publish through our
+         * own key, whose destructor is NULL, so clearing it is all that is left. */
+        {
+            extern pthread_key_t ios_teb_tls_key;
+            pthread_setspecific( ios_teb_tls_key, NULL );
+        }
+        ios_proc_thread_exit( peb );
     }
     return NULL;
 }
