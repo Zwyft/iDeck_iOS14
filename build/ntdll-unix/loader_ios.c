@@ -2362,6 +2362,7 @@ static void load_ntdll_functions( HMODULE module )
 static void load_ntdll_wow64_functions( HMODULE module )
 {
     const IMAGE_EXPORT_DIRECTORY *exports;
+    SYSTEM_DLL_INIT_BLOCK *init_block = ios_wow_ldr_init_block();
     /* every p* entry of LdrSystemDllInitBlock ends up
      * in a 32-bit CONTEXT (Eip/Pc for LdrInitializeThunk, the Ki*Dispatchers,
      * RtlUserThreadStart), so it must hold a GUEST address.  find_named_export
@@ -2381,9 +2382,21 @@ static void load_ntdll_wow64_functions( HMODULE module )
     exports = get_module_data_dir( module, IMAGE_FILE_EXPORT_DIRECTORY, NULL );
     assert( exports );
 
-    pLdrSystemDllInitBlock->ntdll_handle = TO_GUEST( (ULONG_PTR)module );
+    /* Each guest window has its own copy: a child's ntdll load must not
+     * change the startup RIP of a parent thread.  Keep the shared block only
+     * as a fallback outside a window. */
+    if (!init_block) init_block = pLdrSystemDllInitBlock;
+    if (!init_block)
+    {
+        ERR( "[wow-window] no LdrSystemDllInitBlock storage for 32-bit ntdll\n" );
+        return;
+    }
+    if (init_block != pLdrSystemDllInitBlock && pLdrSystemDllInitBlock)
+        *init_block = *pLdrSystemDllInitBlock;
 
-#define GET_FUNC(name) pLdrSystemDllInitBlock->p##name = \
+    init_block->ntdll_handle = TO_GUEST( (ULONG_PTR)module );
+
+#define GET_FUNC(name) init_block->p##name = \
         TO_GUEST( find_named_export( module, exports, #name ) )
     GET_FUNC( KiUserApcDispatcher );
     GET_FUNC( KiUserCallbackDispatcher );
@@ -2410,9 +2423,9 @@ static void load_ntdll_wow64_functions( HMODULE module )
     /* also set the 32-bit LdrSystemDllInitBlock (guest address -> host).
      * Guarded: pLdrSystemDllInitBlock is now 0 if the 32-bit ntdll does not
      * export it, and writing at wow_base + 0 would scribble on guest page 0. */
-    if (pLdrSystemDllInitBlock->pLdrSystemDllInitBlock)
-        memcpy( (void *)((ULONG_PTR)pLdrSystemDllInitBlock->pLdrSystemDllInitBlock + wow_base),
-                pLdrSystemDllInitBlock, sizeof(*pLdrSystemDllInitBlock) );
+    if (init_block->pLdrSystemDllInitBlock)
+        memcpy( (void *)((ULONG_PTR)init_block->pLdrSystemDllInitBlock + wow_base),
+                init_block, sizeof(*init_block) );
     else
         ERR( "[wow-window] 32-bit ntdll has no LdrSystemDllInitBlock export — "
              "its copy of the init block will stay zero\n" );
@@ -3904,9 +3917,13 @@ DECLSPEC_EXPORT void wine_ios_child_main( int argc, char *argv[], int child_fd_s
         {
             CHILD_STAGE( "load_wow64_ntdll" );
             load_wow64_ntdll( ios_cur_image_info()->Machine );
-            ERR( "[Wine child] i386 ntdll bound: ntdll_handle=%p LdrInitializeThunk=%p (guest)\n",
-                 (void *)(ULONG_PTR)pLdrSystemDllInitBlock->ntdll_handle,
-                 (void *)(ULONG_PTR)pLdrSystemDllInitBlock->pLdrInitializeThunk );
+            {
+                SYSTEM_DLL_INIT_BLOCK *child_init = ios_wow_ldr_init_block();
+                if (!child_init) child_init = pLdrSystemDllInitBlock;
+                ERR( "[Wine child] i386 ntdll bound: ntdll_handle=%p LdrInitializeThunk=%p (guest)\n",
+                     child_init ? (void *)(ULONG_PTR)child_init->ntdll_handle : NULL,
+                     child_init ? (void *)(ULONG_PTR)child_init->pLdrInitializeThunk : NULL );
+            }
         }
 
         /* start_main_thread runs load_apiset_dll() right after load_wow64_ntdll;

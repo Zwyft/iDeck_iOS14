@@ -88,8 +88,16 @@ extern void ios_wow_window_retire_current(void);
 
 /* Translate a GUEST-namespace ceiling pair into the calling process's host
  * window.  A no-op when the caller has no window, or when limit_high is not a
- * guest ceiling (0 = unconstrained, or already >= 4 GB = a host address). */
+ * guest ceiling (0 = unconstrained, or > 4 GB = a host address), or when
+ * limit_low is already at/above 4 GB (a host range).  A ceiling of exactly
+ * 4 GB is the full 32-bit guest range and is translated. */
 extern void ios_wow_translate_limits( ULONG_PTR *limit_low, ULONG_PTR *limit_high );
+
+/* Per-window 32-bit LdrSystemDllInitBlock (SYSTEM_DLL_INIT_BLOCK *).  The
+ * caller's block is filled when its 32-bit ntdll is loaded; a thread starter
+ * reads the block of the PEB window.  NULL outside a window. */
+extern void *ios_wow_ldr_init_block(void);
+extern void *ios_wow_ldr_init_block_for_peb( void *peb_id );
 
 /* TRUE when `addr` lies inside the calling process's window. */
 extern int ios_wow_in_window( const void *addr );

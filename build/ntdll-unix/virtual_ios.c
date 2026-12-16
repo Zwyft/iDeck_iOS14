@@ -9806,6 +9806,11 @@ struct ios_wow_window
     int        teb_block_pos;
     unsigned   wine_mono;       /* ml1279: libmono-2.0-x86.dll was mapped in this window, so its
                                    RWX memory is plain read/write from then on */
+    /* Per-process copy of the 32-bit ntdll's LdrSystemDllInitBlock.  Each
+     * pseudo-process publishes its OWN 32-bit ntdll export addresses here;
+     * a child's ntdll load must not overwrite the block its parent's threads
+     * use to pick RtlUserThreadStart. */
+    SYSTEM_DLL_INIT_BLOCK ldr_init;
 };
 static struct ios_wow_window ios_wow_windows[IOS_WOW_MAX_WINDOWS];
 static unsigned ios_wow_window_count;
@@ -10016,6 +10021,7 @@ static void ios_wow_slot_reinit( struct ios_wow_window *slot )
     slot->next_free_teb = NULL;
     slot->teb_block_pos = 0;
     slot->wine_mono     = 0;
+    memset( &slot->ldr_init, 0, sizeof(slot->ldr_init) );
     slot->leaked        = 0;
     slot->dead          = 0;
     slot->dead_peb      = NULL;
@@ -10046,6 +10052,45 @@ ULONG_PTR ios_wow_base_for_peb( void *peb_id )
             ios_wow_windows[i].dead && ios_wow_windows[i].dead_peb == peb_id)
             return ios_wow_windows[i].base;
     return 0;
+}
+
+/* The calling thread's per-window 32-bit LdrSystemDllInitBlock.  NULL outside
+ * a guest window. */
+void *ios_wow_ldr_init_block(void)
+{
+    struct ios_wow_window *slot;
+    void *block = NULL;
+
+    pthread_mutex_lock( &ios_wow_mutex );
+    slot = ios_wow_slot_current();
+    if (slot) block = &slot->ldr_init;
+    pthread_mutex_unlock( &ios_wow_mutex );
+    return block;
+}
+
+/* The per-window 32-bit LdrSystemDllInitBlock owned by `peb_id`'s process.
+ * A released slot still answers for its dead PEB so its remaining worker
+ * threads can start new threads. */
+void *ios_wow_ldr_init_block_for_peb( void *peb_id )
+{
+    struct ios_wow_window *slot;
+    void *block = NULL;
+    unsigned i;
+
+    pthread_mutex_lock( &ios_wow_mutex );
+    if (!(slot = ios_wow_slot_for_peb( peb_id )))
+    {
+        for (i = 0; i < ios_wow_window_count; i++)
+            if (ios_wow_windows[i].base && !ios_wow_windows[i].leaked &&
+                ios_wow_windows[i].dead && ios_wow_windows[i].dead_peb == peb_id)
+            {
+                slot = &ios_wow_windows[i];
+                break;
+            }
+    }
+    if (slot) block = &slot->ldr_init;
+    pthread_mutex_unlock( &ios_wow_mutex );
+    return block;
 }
 
 ULONG_PTR ios_wow_base(void)
@@ -10130,13 +10175,15 @@ void ios_wow_translate_limits( ULONG_PTR *limit_low, ULONG_PTR *limit_high )
     ULONG_PTR base = ios_wow_base(), low, high;
 
     if (!base) return;
-    /* Only a ceiling below 4 GB is a guest-namespace number; 0 means
-     * "unconstrained" (the 64-bit half of the process, which must keep
-     * getting host addresses outside the window) and anything >= 4 GB is
-     * already a host address. */
-    if (!*limit_high || *limit_high >= IOS_WOW_WINDOW_SIZE) return;
+    /* A ceiling up to and including 4 GB is a guest-namespace number: 4 GB
+     * itself is the full 32-bit user range, not a host address.  A ceiling
+     * above 4 GB, or a range that starts at/above 4 GB, is already in the
+     * host namespace.  0 means "unconstrained" (the 64-bit half of the
+     * process, which must keep getting host addresses outside the window). */
+    if (!*limit_high || *limit_high > IOS_WOW_WINDOW_SIZE) return;
+    if (*limit_low >= IOS_WOW_WINDOW_SIZE) return;
     high = *limit_high;
-    low  = (*limit_low < IOS_WOW_WINDOW_SIZE) ? *limit_low : 0;
+    low  = *limit_low;
     /* raise the floor, but never invert the caller's range */
     if (low < IOS_WOW_GUEST_FLOOR && high > IOS_WOW_GUEST_FLOOR) low = IOS_WOW_GUEST_FLOOR;
     *limit_low  = base + low;
@@ -11298,6 +11345,7 @@ static NTSTATUS ios_wow_window_reserve_impl( int force_new )
     slot->next_free_teb = NULL;
     slot->teb_block_pos = 0;
     slot->wine_mono     = 0;
+    memset( &slot->ldr_init, 0, sizeof(slot->ldr_init) );
     slot->leaked        = 0;
     slot->dead          = 0;
     slot->dead_peb      = NULL;
@@ -11456,6 +11504,8 @@ int ios_main_image_i386 = 0;
 int ios_wow_session_armed(void) { return 0; }
 void ios_wow_session_arm(void) { }
 ULONG_PTR ios_wow_base_for_peb( void *peb_id ) { return 0; }
+void *ios_wow_ldr_init_block(void) { return NULL; }
+void *ios_wow_ldr_init_block_for_peb( void *peb_id ) { return NULL; }
 ULONG_PTR ios_wow_base(void) { return 0; }
 int ios_wow_in_window( const void *addr ) { return 0; }
 ULONG ios_wow_guest_addr( const void *host ) { return PtrToUlong( host ); }

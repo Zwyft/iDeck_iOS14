@@ -12,7 +12,10 @@ Compiles the production guest-window registry and placement code against a fake 
   - an exited process's window is reused by the next 32-bit process without a new mapping;
   - a 40 GB map refuses the first window cleanly;
   - MADEIRA_WOW_PLACEHOLDERS=1 restores ahead-of-time placeholders (bounded on a small map);
-  - once armed, the top-down bias keeps furniture below the free candidate slot.
+  - once armed, the top-down bias keeps furniture below the free candidate slot;
+  - a 4 GB guest ceiling translates while >4 GB and host ranges stay unchanged;
+  - each window has its own 32-bit LdrSystemDllInitBlock; a child's write does not
+    change its parent's block.
 Also checks the call sites: virtual_init only calls ios_wow_session_start, and map_view skips
 all window code when the session has no window, no placeholder and is not armed.
 """
@@ -71,6 +74,11 @@ typedef struct { int protection; } vm_region_basic_info_data_64_t;
 #define MACH_PORT_NULL 0
 typedef struct { unsigned long long max_address; } task_vm_info_data_t;
 #define IOS_WOW_WINDOW_SIZE ((ULONG_PTR)1 << 32)
+typedef struct { unsigned int version, unknown1[3]; unsigned long long unknown2,
+    pLdrInitializeThunk, pKiUserExceptionDispatcher, pKiUserApcDispatcher,
+    pKiUserCallbackDispatcher, pRtlUserThreadStart,
+    pRtlpQueryProcessDebugInformationRemote, ntdll_handle,
+    pLdrSystemDllInitBlock, pRtlpFreezeTimeBias; } SYSTEM_DLL_INIT_BLOCK;
 #define IOS_CAGE_BASE      0x7200000000ULL
 #define IOS_CAGE_REAL_SIZE 0x1ffff0000ULL
 #define ERR(...) fprintf( stderr, __VA_ARGS__ )
@@ -145,6 +153,13 @@ static ULONG_PTR dead_owner_first, dead_owner_after;
 static int child_window;
 static ULONG_PTR child_parent, child_new;
 static NTSTATUS child_status;
+static int translate_mode, ldr_init_mode;
+static ULONG_PTR tr_low, tr_high, tr_big_low, tr_big_high;
+static ULONG_PTR tr_zero_low, tr_zero_high, tr_host_low, tr_host_high;
+static ULONG_PTR ldr_parent_base, ldr_child_base, ldr_parent_block, ldr_child_block;
+static ULONG_PTR ldr_parent_val, ldr_child_val, ldr_parent_lookup, ldr_child_lookup;
+static ULONG_PTR ldr_child_start;
+static NTSTATUS ldr_child_status;
 int ios_thread_registry_range_busy( uintptr_t base, uintptr_t size ) { (void)base; (void)size; return range_busy; }
 static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned guard_owned )
 { (void)base; (void)dead_peb; (void)guard_owned; teardowns++; return 1; }
@@ -165,6 +180,52 @@ static void *proc( void *arg ) {                /* one 32-bit pseudo-process boo
         child_status = ios_wow_window_reserve_child();
         child_new = ios_wow_base();
         last_status = child_status; last_base = child_new;
+        pthread_mutex_lock( &gate ); done = 1; pthread_cond_broadcast( &cond );
+        pthread_mutex_unlock( &gate );
+        return NULL;
+    }
+    if (translate_mode) {
+        ULONG_PTR lo, hi;
+        tr_low = 0; tr_high = IOS_WOW_WINDOW_SIZE;
+        ios_wow_translate_limits( &tr_low, &tr_high );
+        lo = 0; hi = IOS_WOW_WINDOW_SIZE + 1;
+        ios_wow_translate_limits( &lo, &hi );
+        tr_big_low = lo; tr_big_high = hi;
+        lo = 0; hi = 0;
+        ios_wow_translate_limits( &lo, &hi );
+        tr_zero_low = lo; tr_zero_high = hi;
+        lo = IOS_WOW_WINDOW_SIZE; hi = IOS_WOW_WINDOW_SIZE;
+        ios_wow_translate_limits( &lo, &hi );
+        tr_host_low = lo; tr_host_high = hi;
+        last_status = 0; last_base = b;
+        pthread_mutex_lock( &gate ); done = 1; pthread_cond_broadcast( &cond );
+        pthread_mutex_unlock( &gate );
+        return NULL;
+    }
+    if (ldr_init_mode) {
+        SYSTEM_DLL_INIT_BLOCK *pb, *cb, *p2, *c2;
+        ldr_parent_base = b;
+        ios_wow_window_bind( (void *)0x1111 );
+        fake_current_peb = (void *)0x1111;
+        pb = ios_wow_ldr_init_block();
+        ldr_parent_block = (ULONG_PTR)pb;
+        if (pb) pb->pRtlUserThreadStart = 0x11110000ULL;
+        current_teb = (void *)(b + 0x1000);
+        ldr_child_status = ios_wow_window_reserve_child();
+        ldr_child_base = ios_wow_base();
+        ios_wow_window_bind( (void *)0x2222 );
+        fake_current_peb = (void *)0x2222;
+        cb = ios_wow_ldr_init_block();
+        ldr_child_block = (ULONG_PTR)cb;
+        ldr_child_start = cb ? cb->pRtlUserThreadStart : 1;
+        if (cb) cb->pRtlUserThreadStart = 0x22220000ULL;
+        p2 = ios_wow_ldr_init_block_for_peb( (void *)0x1111 );
+        c2 = ios_wow_ldr_init_block_for_peb( (void *)0x2222 );
+        ldr_parent_lookup = (ULONG_PTR)p2;
+        ldr_child_lookup = (ULONG_PTR)c2;
+        ldr_parent_val = p2 ? p2->pRtlUserThreadStart : 0;
+        ldr_child_val = c2 ? c2->pRtlUserThreadStart : 0;
+        last_status = ldr_child_status; last_base = ldr_child_base;
         pthread_mutex_lock( &gate ); done = 1; pthread_cond_broadcast( &cond );
         pthread_mutex_unlock( &gate );
         return NULL;
@@ -268,6 +329,30 @@ int main( int argc, char **argv ) {
                 (unsigned long long)child_new );
         return 0;
     }
+    if (!strcmp( mode, "translate" )) {
+        translate_mode = 1;
+        run_proc( 0 );
+        printf( "translate base=%llx low=%llx high=%llx big_low=%llx big_high=%llx "
+                "zero_low=%llx zero_high=%llx host_low=%llx host_high=%llx\n",
+                (unsigned long long)last_base, (unsigned long long)tr_low,
+                (unsigned long long)tr_high, (unsigned long long)tr_big_low,
+                (unsigned long long)tr_big_high, (unsigned long long)tr_zero_low,
+                (unsigned long long)tr_zero_high, (unsigned long long)tr_host_low,
+                (unsigned long long)tr_host_high );
+        return 0;
+    }
+    if (!strcmp( mode, "ldr-init" )) {
+        ldr_init_mode = 1;
+        run_proc( 0 );
+        printf( "ldr-init parent_base=%llx child_base=%llx status=%x pblock=%llx "
+                "cblock=%llx pval=%llx cval=%llx p2=%llx c2=%llx cstart=%llx\n",
+                (unsigned long long)ldr_parent_base, (unsigned long long)ldr_child_base,
+                (unsigned)ldr_child_status, (unsigned long long)ldr_parent_block,
+                (unsigned long long)ldr_child_block, (unsigned long long)ldr_parent_val,
+                (unsigned long long)ldr_child_val, (unsigned long long)ldr_parent_lookup,
+                (unsigned long long)ldr_child_lookup, (unsigned long long)ldr_child_start );
+        return 0;
+    }
     if (!strcmp( mode, "procs" )) {
         int i, n = atoi( argv[3] );
         for (i = 0; i < n; i++) {
@@ -354,6 +439,32 @@ with tempfile.TemporaryDirectory() as t:
     assert m and m.group(1) != m.group(2), out + err
     assert "(child)" in err, err
     print("PASS: a 32-bit child boot with the parent's live TEB/PEB gets its own window")
+
+    out, err = run(exe, "translate", TABLET)
+    m = re.search(r"translate base=(\w+) low=(\w+) high=(\w+) big_low=(\w+) big_high=(\w+) "
+                  r"zero_low=(\w+) zero_high=(\w+) host_low=(\w+) host_high=(\w+)\n", out)
+    assert m, out + err
+    base = int(m.group(1), 16)
+    assert int(m.group(2), 16) == base + 0x110000, out
+    assert int(m.group(3), 16) == base + 0x100000000, out
+    assert int(m.group(4), 16) == 0 and int(m.group(5), 16) == 0x100000001, out
+    assert int(m.group(6), 16) == 0 and int(m.group(7), 16) == 0, out
+    assert int(m.group(8), 16) == 0x100000000 and int(m.group(9), 16) == 0x100000000, out
+    print("PASS: a 4 GB guest limit is translated; >4 GB, unconstrained and host ranges stay unchanged")
+
+    out, err = run(exe, "ldr-init", TABLET)
+    m = re.search(r"ldr-init parent_base=(\w+) child_base=(\w+) status=(\w+) pblock=(\w+) "
+                  r"cblock=(\w+) pval=(\w+) cval=(\w+) p2=(\w+) c2=(\w+) cstart=(\w+)\n", out)
+    assert m, out + err
+    assert m.group(1) != m.group(2), out
+    assert m.group(3) == "0", out
+    pblock, cblock = int(m.group(4), 16), int(m.group(5), 16)
+    assert pblock and cblock and pblock != cblock, out
+    assert int(m.group(6), 16) == 0x11110000, out
+    assert int(m.group(7), 16) == 0x22220000, out
+    assert int(m.group(8), 16) == pblock and int(m.group(9), 16) == cblock, out
+    assert int(m.group(10), 16) == 0, out
+    print("PASS: per-window LdrSystemDllInitBlock: a child's ntdll load does not change the parent's block")
 
     out, err = run(exe, "procs", TABLET, "3", "0")
     b0 = re.search(r"proc0 status=0 base=(\w+) new_mappings=1\n", out)
