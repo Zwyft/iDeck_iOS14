@@ -14120,6 +14120,7 @@ void init_syscall_frame( LPTHREAD_START_ROUTINE entry, void *arg, BOOL suspend, 
     SYSTEM_DLL_INIT_BLOCK *wow_init = ios_wow_ldr_init_block_for_peb( teb->Peb );
     ULONG_PTR wow_user_start = 0;
 
+    if (!wow_init) wow_init = ios_wow_ldr_init_block();
     if (!wow_init) wow_init = pLdrSystemDllInitBlock;
     if (wow_init) wow_user_start = wow_init->pRtlUserThreadStart;
 #define IOS_WOW_GUEST_IN(ptr) ios_wow_guest_in( (ptr), wow_base )

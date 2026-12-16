@@ -2429,6 +2429,12 @@ static void load_ntdll_wow64_functions( HMODULE module )
     else
         ERR( "[wow-window] 32-bit ntdll has no LdrSystemDllInitBlock export — "
              "its copy of the init block will stay zero\n" );
+
+    /* Native consumers (FEX reads the native ntdll export) still expect the
+     * shared block to name the current 32-bit ntdll image.  Publish only that
+     * handle; the startup RIP and the dispatch pointers stay per-window. */
+    if (pLdrSystemDllInitBlock && pLdrSystemDllInitBlock != init_block)
+        pLdrSystemDllInitBlock->ntdll_handle = init_block->ntdll_handle;
 }
 
 
