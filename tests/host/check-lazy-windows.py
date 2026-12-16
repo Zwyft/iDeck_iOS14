@@ -15,7 +15,9 @@ Compiles the production guest-window registry and placement code against a fake 
   - once armed, the top-down bias keeps furniture below the free candidate slot;
   - a 4 GB guest ceiling translates while >4 GB and host ranges stay unchanged;
   - each window has its own 32-bit LdrSystemDllInitBlock; a child's write does not
-    change its parent's block.
+    change its parent's block;
+  - the extracted 32-bit ntdll loader fills the current window's block and leaves the
+    shared native LdrSystemDllInitBlock (read by FEX on other hosts) untouched.
 Also checks the call sites: virtual_init only calls ios_wow_session_start, and map_view skips
 all window code when the session has no window, no placeholder and is not armed.
 """
@@ -27,6 +29,12 @@ src = (root / "build/ntdll-unix/virtual_ios.c").read_text()
 a = src.index("/* ==== WoW64 guest windows: registry and placement ==== */")
 b = src.index("/* ==== end of WoW64 guest windows ==== */")
 block = src[a:b]
+loader_src = (root / "build/ntdll-unix/loader_ios.c").read_text()
+la = loader_src.index("static void load_ntdll_wow64_functions( HMODULE module )")
+lb = loader_src.index("\n}\n", la) + 3
+loader_fn = loader_src[la:lb]
+assert "pLdrSystemDllInitBlock->" not in loader_fn, \
+    "the loader must not write the shared native LdrSystemDllInitBlock"
 # the 32-bit image-ceiling policy lives in the same block but needs Wine's image types
 if " *           ios_laa_forced / ios_wow_ceiling_for_charact" in block:
     la = block.index("/***********************************************************************\n *           ios_laa_forced")
@@ -382,6 +390,109 @@ int main( int argc, char **argv ) {
 }
 """
 
+loader_harness = r"""
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef uintptr_t ULONG_PTR; typedef unsigned int ULONG; typedef int BOOL;
+typedef void *HMODULE; typedef void *HANDLE; typedef uint64_t UINT_PTR;
+typedef struct { unsigned int version, unknown1[3]; unsigned long long unknown2,
+  pLdrInitializeThunk, pKiUserExceptionDispatcher, pKiUserApcDispatcher,
+  pKiUserCallbackDispatcher, pRtlUserThreadStart,
+  pRtlpQueryProcessDebugInformationRemote, ntdll_handle,
+  pLdrSystemDllInitBlock, pRtlpFreezeTimeBias; } SYSTEM_DLL_INIT_BLOCK;
+typedef struct { int dummy; } IMAGE_EXPORT_DIRECTORY;
+typedef uint64_t unixlib_handle_t;
+#define IMAGE_FILE_EXPORT_DIRECTORY 0
+#define IMAGE_DIRECTORY_ENTRY_EXPORT 0
+#define ERR(...) do { } while (0)
+static void unix_call_wow64_funcs(void) { }
+static void *p__wine_ctrl_routine;
+static SYSTEM_DLL_INIT_BLOCK *pLdrSystemDllInitBlock;
+static SYSTEM_DLL_INIT_BLOCK *wow_block;
+static ULONG_PTR wow_base;
+static SYSTEM_DLL_INIT_BLOCK *wow_guest_copy;
+static unixlib_handle_t fake_unixlib_handle;
+static const IMAGE_EXPORT_DIRECTORY fake_exports;
+
+void *ios_wow_ldr_init_block(void) { return wow_block; }
+ULONG_PTR ios_wow_base(void) { return wow_base; }
+
+static const IMAGE_EXPORT_DIRECTORY *get_module_data_dir(HMODULE module, ULONG dir, ULONG *size)
+{
+    (void)module; (void)dir;
+    if (size) *size = 0;
+    return &fake_exports;
+}
+static void *find_named_export(HMODULE module, const IMAGE_EXPORT_DIRECTORY *exports, const char *name)
+{
+    (void)module; (void)exports;
+    if (!strcmp(name, "__wine_ctrl_routine")) return &p__wine_ctrl_routine;
+    if (!strcmp(name, "__wine_unixlib_handle")) return &fake_unixlib_handle;
+    if (!strcmp(name, "LdrSystemDllInitBlock")) return wow_guest_copy;
+    if (!strcmp(name, "KiUserApcDispatcher")) return (void *)(wow_base + 0x1010);
+    if (!strcmp(name, "KiUserCallbackDispatcher")) return (void *)(wow_base + 0x1020);
+    if (!strcmp(name, "KiUserExceptionDispatcher")) return (void *)(wow_base + 0x1030);
+    if (!strcmp(name, "LdrInitializeThunk")) return (void *)(wow_base + 0x1111);
+    if (!strcmp(name, "RtlUserThreadStart")) return (void *)(wow_base + 0x11110000);
+    return 0;   /* RtlpFreezeTimeBias and RtlpQueryProcessDebugInformationRemote */
+}
+""" + loader_fn + r"""
+static void check_shared_untouched(const SYSTEM_DLL_INIT_BLOCK *shared, const SYSTEM_DLL_INIT_BLOCK *snapshot)
+{
+    assert(!memcmp(shared, snapshot, sizeof(*shared)));
+}
+int main(void)
+{
+    SYSTEM_DLL_INIT_BLOCK shared, snapshot;
+    SYSTEM_DLL_INIT_BLOCK parent_block, parent_copy, child_block, child_copy;
+    HMODULE parent_module, child_module;
+
+    memset(&shared, 0xa5, sizeof(shared));
+    shared.ntdll_handle = 0xdeadbeefULL;
+    shared.pRtlUserThreadStart = 0xfeedfaceULL;
+    snapshot = shared;
+    pLdrSystemDllInitBlock = &shared;
+
+    memset(&parent_block, 0, sizeof(parent_block));
+    memset(&parent_copy, 0, sizeof(parent_copy));
+    wow_base = 0x400000000ULL;
+    wow_block = &parent_block;
+    wow_guest_copy = &parent_copy;
+    parent_module = (HMODULE)(wow_base + 0x33330000ULL);
+    load_ntdll_wow64_functions(parent_module);
+    assert(parent_block.ntdll_handle == 0x33330000ULL);
+    assert(parent_block.pLdrInitializeThunk == 0x1111ULL);
+    assert(parent_block.pRtlUserThreadStart == 0x11110000ULL);
+    assert(parent_block.pKiUserExceptionDispatcher == 0x1030ULL);
+    assert(parent_block.pRtlpFreezeTimeBias == 0);
+    assert(parent_block.pRtlpQueryProcessDebugInformationRemote == 0);
+    assert(!memcmp(&parent_copy, &parent_block, sizeof(parent_block)));
+    check_shared_untouched(&shared, &snapshot);
+
+    memset(&child_block, 0, sizeof(child_block));
+    memset(&child_copy, 0, sizeof(child_copy));
+    wow_base = 0x500000000ULL;
+    wow_block = &child_block;
+    wow_guest_copy = &child_copy;
+    child_module = (HMODULE)(wow_base + 0xfff40000ULL);
+    load_ntdll_wow64_functions(child_module);
+    assert(child_block.ntdll_handle == 0xfff40000ULL);
+    assert(child_block.pLdrInitializeThunk == 0x1111ULL);
+    assert(!memcmp(&child_copy, &child_block, sizeof(child_block)));
+    assert(parent_block.ntdll_handle == 0x33330000ULL);
+    assert(!memcmp(&parent_copy, &parent_block, sizeof(parent_block)));
+    check_shared_untouched(&shared, &snapshot);
+
+    printf("loader-publish parent=%llx child=%llx shared=%llx\n",
+           (unsigned long long)parent_block.ntdll_handle,
+           (unsigned long long)child_block.ntdll_handle,
+           (unsigned long long)shared.ntdll_handle);
+    return 0;
+}
+"""
+
 def run(exe, *args, env=None):
     e = {k: v for k, v in os.environ.items() if not k.startswith("MADEIRA_")}
     e.update(env or {})
@@ -396,6 +507,10 @@ with tempfile.TemporaryDirectory() as t:
     subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wno-unused-function", "-Wno-unused-variable",
                     "-Wno-unused-but-set-variable", "-pthread", "-fsanitize=address,undefined",
                     str(c), "-o", str(exe)], check=True)
+    lc = Path(t) / "loader.c"; lc.write_text(loader_harness)
+    lexe = Path(t) / "loader"
+    subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wno-unused-function", "-Wno-unused-variable",
+                    "-Wno-unused-but-set-variable", str(lc), "-o", str(lexe)], check=True)
 
     for m in (BIG, TABLET):
         out, err = run(exe, "64bit", m)
@@ -465,6 +580,14 @@ with tempfile.TemporaryDirectory() as t:
     assert int(m.group(8), 16) == pblock and int(m.group(9), 16) == cblock, out
     assert int(m.group(10), 16) == 0, out
     print("PASS: per-window LdrSystemDllInitBlock: a child's ntdll load does not change the parent's block")
+
+    out, err = run(lexe)
+    m = re.search(r"loader-publish parent=(\w+) child=(\w+) shared=(\w+)\n", out)
+    assert m, out + err
+    assert int(m.group(1), 16) == 0x33330000, out
+    assert int(m.group(2), 16) == 0xfff40000, out
+    assert int(m.group(3), 16) == 0xdeadbeef, out
+    print("PASS: the 32-bit ntdll loader fills only the current window's block and leaves the shared native block unchanged")
 
     out, err = run(exe, "procs", TABLET, "3", "0")
     b0 = re.search(r"proc0 status=0 base=(\w+) new_mappings=1\n", out)

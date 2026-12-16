@@ -2366,10 +2366,10 @@ static void load_ntdll_wow64_functions( HMODULE module )
     /* every p* entry of LdrSystemDllInitBlock ends up
      * in a 32-bit CONTEXT (Eip/Pc for LdrInitializeThunk, the Ki*Dispatchers,
      * RtlUserThreadStart), so it must hold a GUEST address.  find_named_export
-     * returns module + rva, i.e. HOST, so subtract B.  The one host-valued
-     * member is ntdll_handle, and by the same rule it is published as the
-     * guest base too: wow64.dll adds B back before using it as an HMODULE.
-     * Outside a window wow_base is 0 and this is the classic identity.
+     * returns module + rva, i.e. HOST, so subtract B.  ntdll_handle is also the
+     * guest base: wow64.dll adds B back before using it as an HMODULE, and FEX
+     * asks NtQueryInformationProcess for this window's handle.  Outside a
+     * window wow_base is 0 and this is the classic identity.
      *
      * the conversion must be NULL-preserving.
      * find_named_export() returns 0 for an export this ntdll does not have
@@ -2384,7 +2384,9 @@ static void load_ntdll_wow64_functions( HMODULE module )
 
     /* Each guest window has its own copy: a child's ntdll load must not
      * change the startup RIP of a parent thread.  Keep the shared block only
-     * as a fallback outside a window. */
+     * as a fallback outside a window.  Seed the header fields from the shared
+     * block when we have a per-window copy; the shared block is never written
+     * back because it is visible to every pseudo-process. */
     if (!init_block) init_block = pLdrSystemDllInitBlock;
     if (!init_block)
     {
@@ -2430,11 +2432,10 @@ static void load_ntdll_wow64_functions( HMODULE module )
         ERR( "[wow-window] 32-bit ntdll has no LdrSystemDllInitBlock export — "
              "its copy of the init block will stay zero\n" );
 
-    /* Native consumers (FEX reads the native ntdll export) still expect the
-     * shared block to name the current 32-bit ntdll image.  Publish only that
-     * handle; the startup RIP and the dispatch pointers stay per-window. */
-    if (pLdrSystemDllInitBlock && pLdrSystemDllInitBlock != init_block)
-        pLdrSystemDllInitBlock->ntdll_handle = init_block->ntdll_handle;
+    /* Do not publish anything into the shared native LdrSystemDllInitBlock:
+     * every pseudo-process sees it, so a child's ntdll load would replace the
+     * handle another window's FEX reads.  FEX asks for the current window's
+     * block through NtQueryInformationProcess(1011) instead. */
 }
 
 

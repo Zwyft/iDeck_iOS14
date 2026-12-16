@@ -3739,6 +3739,10 @@ void fill_vm_counters( VM_COUNTERS_EX *pvmi, int unix_pid )
 /**********************************************************************
  *           NtQueryInformationProcess  (NTDLL.@)
  */
+/* Wine-private iOS query class: the 32-bit ntdll's guest base in the target's
+ * guest window, read from that window's own LdrSystemDllInitBlock. */
+#define PROCESS_WINE_IOS_WOW_NTDLL_HANDLE 1011
+
 /* Steam lab: ProcessWow64Information describes THIS pseudo-process. The
  * session wow_peb is temporarily cleared/reassigned while siblings boot.
  * env_ios.c places each PEB32 at its own native PEB + Wine page_size; the
@@ -4141,6 +4145,34 @@ NTSTATUS WINAPI NtQueryInformationProcess( HANDLE handle, PROCESSINFOCLASS class
                 req->handle = wine_server_obj_handle( handle );
                 ret = wine_server_call( req );
                 if (!ret) val = ios_wow_base_for_peb( wine_server_get_ptr( reply->peb ) );
+            }
+            SERVER_END_REQ;
+            if (!ret) *(ULONG_PTR *)info = val;
+        }
+        break;
+
+    case PROCESS_WINE_IOS_WOW_NTDLL_HANDLE:
+        len = sizeof(ULONG_PTR);
+        if (size != len) return STATUS_INFO_LENGTH_MISMATCH;
+        if (handle == GetCurrentProcess())
+        {
+            SYSTEM_DLL_INIT_BLOCK *block = ios_wow_ldr_init_block();
+            *(ULONG_PTR *)info = block ? (ULONG_PTR)block->ntdll_handle : 0;
+        }
+        else
+        {
+            ULONG_PTR val = 0;
+
+            SERVER_START_REQ( get_process_info )
+            {
+                req->handle = wine_server_obj_handle( handle );
+                ret = wine_server_call( req );
+                if (!ret)
+                {
+                    SYSTEM_DLL_INIT_BLOCK *block =
+                        ios_wow_ldr_init_block_for_peb( wine_server_get_ptr( reply->peb ) );
+                    if (block) val = (ULONG_PTR)block->ntdll_handle;
+                }
             }
             SERVER_END_REQ;
             if (!ret) *(ULONG_PTR *)info = val;
