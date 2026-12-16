@@ -25,6 +25,18 @@ if [ -f "$APC_PATCH" ] && ! grep -q 'A suspended thread with no wait has nothing
     THREAD_SRC="$OBJ_DIR/patch-src/server/thread.c"
 fi
 
+# iOS terminate_process() closes the server end of the master socket so the
+# client learns that a killed pseudo-process is dead even when its worker
+# threads stay parked in guest waits (client reclaim in server_ios.c).
+PROCESS_SRC="$WINE_SRC/server/process.c"
+TERMINATE_PATCH="$BUILD_DIR/process-terminate-ios.patch"
+if [ -f "$TERMINATE_PATCH" ] && ! grep -q 'closing master for client reclaim' "$PROCESS_SRC"; then
+    mkdir -p "$OBJ_DIR/patch-src/server"
+    cp "$PROCESS_SRC" "$OBJ_DIR/patch-src/server/process.c"
+    patch -s -p1 -d "$OBJ_DIR/patch-src" < "$TERMINATE_PATCH"
+    PROCESS_SRC="$OBJ_DIR/patch-src/server/process.c"
+fi
+
 # A clean checkout has no prebuilt archive. Build the unchanged members
 # from the pinned Wine tree below before replacing the iOS-specific ones.
 if [ ! -f "$OBJ_DIR/libwineserver.a" ] && [ -f "$APP_LIB" ]; then
@@ -90,7 +102,7 @@ PATCHED_FILES=(
     "handle:$WINE_SRC/server/handle.c:handle.o"
     # ml575: async.c carries the free_async_queue UAF fix.
     "async:$WINE_SRC/server/async.c:async.o"
-    "process_ios:$WINE_SRC/server/process.c:process.o"
+    "process_ios:$PROCESS_SRC:process.o"
     # Files needing rebuild only because the -Dws_* renames must apply
     # to both definers and callers — fixes 10 symbol collisions with win32u.
     "window:$BUILD_DIR/window_ios.c:window.o"

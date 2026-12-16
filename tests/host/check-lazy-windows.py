@@ -152,6 +152,8 @@ static void *ios_jit_current_peb( void ) { return fake_current_peb; }
 """ + block + r"""
 static int teardowns;
 static int range_busy;
+static int range_quiescent = 1;
+static int socket_dead, fex_reclaims, server_dead_mode;
 static uintptr_t next_teb = 0x1000;
 static int reuse_busy;
 static ULONG_PTR reuse_first, reuse_second;
@@ -173,6 +175,10 @@ static ULONG_PTR ldr_parent_val, ldr_child_val, ldr_parent_lookup, ldr_child_loo
 static ULONG_PTR ldr_child_start;
 static NTSTATUS ldr_child_status;
 int ios_thread_registry_range_busy( uintptr_t base, uintptr_t size ) { (void)base; (void)size; return range_busy; }
+int ios_thread_registry_range_quiescent( uintptr_t base, uintptr_t size ) { (void)base; (void)size; return range_quiescent; }
+int ios_proc_socket_dead( void *peb ) { (void)peb; return socket_dead; }
+static unsigned ios_fex_reclaim_dead_window( ULONG_PTR base, void *dead_peb )
+{ (void)base; (void)dead_peb; fex_reclaims++; return 1; }
 static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned guard_owned )
 { (void)base; (void)dead_peb; (void)guard_owned; teardowns++; return 1; }
 
@@ -270,6 +276,15 @@ static void *proc( void *arg ) {                /* one 32-bit pseudo-process boo
         pthread_mutex_unlock( &gate );
         return NULL;
     }
+    if (server_dead_mode) {
+        ios_wow_window_bind( (void *)0x12345000 );
+        fake_current_peb = (void *)0x12345000;
+        current_teb = (void *)(b + 0x1000);
+        last_status = 0; last_base = b;
+        pthread_mutex_lock( &gate ); done = 1; pthread_cond_broadcast( &cond );
+        pthread_mutex_unlock( &gate );
+        return NULL;
+    }
     if (!last_status) {
         int before = mmap_calls;
         if (ios_wow_window_reserve() || ios_wow_base() != b || mmap_calls != before) { puts( "not idempotent" ); exit( 3 ); }
@@ -331,6 +346,22 @@ int main( int argc, char **argv ) {
         printf( "dead-busy first=%llx second_status=%x second=%llx new_mappings=%d teardowns=%d\n",
                 (unsigned long long)first, (unsigned)last_status, (unsigned long long)last_base,
                 mmap_calls - before, teardowns );
+        return 0;
+    }
+    if (!strcmp( mode, "server-dead" )) {
+        int r1, f1, r2, f2;
+        server_dead_mode = 1;
+        run_proc( 0 );
+        socket_dead = 1;
+        range_busy = 1;
+        range_quiescent = 0;
+        r1 = ios_wow_reclaim_dead_windows();
+        f1 = fex_reclaims;
+        range_quiescent = 1;
+        r2 = ios_wow_reclaim_dead_windows();
+        f2 = fex_reclaims;
+        printf( "server-dead base=%llx r1=%d f1=%d r2=%d f2=%d teardowns=%d\n",
+                (unsigned long long)last_base, r1, f1, r2, f2, teardowns );
         return 0;
     }
     if (!strcmp( mode, "reuse-busy" )) {
@@ -578,6 +609,12 @@ with tempfile.TemporaryDirectory() as t:
     assert m and m.group(1) != m.group(2), out + err
     assert "kept dead slot" in err, err
     print("PASS: a dead slot with a live worker thread is logged, kept, and does not use the live cap")
+
+    out, err = run(exe, "server-dead", TABLET)
+    m = re.search(r"server-dead base=(\w+) r1=(\d+) f1=(\d+) r2=(\d+) f2=(\d+) teardowns=(\d+)\n", out)
+    assert m and m.group(2) == "0" and m.group(3) == "0" and m.group(4) == "1" and m.group(5) == "1" and m.group(6) == "0", out + err
+    assert "server closed its master socket" in err and "kept dead slot" in err, err
+    print("PASS: a server-terminated live window is released, and its FEX views are reclaimed only when its workers are quiescent")
 
     out, err = run(exe, "reuse-busy", TABLET)
     m = re.search(r"reuse-busy first=(\w+) second_status=0 second=(\w+) new_mappings=1\n", out)

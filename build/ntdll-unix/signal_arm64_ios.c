@@ -694,6 +694,28 @@ int ios_thread_registry_range_busy( uintptr_t base, uintptr_t size )
     return 0;
 }
 
+/* TRUE when every live registry thread in the range is asleep.  A dead
+ * process's parked workers are WAITING/UNINTERRUPTIBLE; a RUNNING thread may
+ * still be executing FEX code that owns views, so keep those views mapped
+ * for now.  A port that refuses thread_info is already gone. */
+int ios_thread_registry_range_quiescent( uintptr_t base, uintptr_t size )
+{
+    int count = ios_thread_registry_count(), i;
+
+    for (i = 0; i < count; i++)
+    {
+        uintptr_t teb = ios_thread_registry[i].teb;
+        thread_t port = ios_thread_registry[i].mach_thread;
+        struct thread_basic_info info;
+        mach_msg_type_number_t length = THREAD_BASIC_INFO_COUNT;
+
+        if (!port || !teb || teb < base || teb - base >= size) continue;
+        if (thread_info( port, THREAD_BASIC_INFO, (thread_info_t)&info, &length ) == KERN_SUCCESS &&
+            info.run_state == TH_STATE_RUNNING) return 0;
+    }
+    return 1;
+}
+
 /* An entry a full registry may give to a new thread: one its guest window's
  * teardown purged, or one whose thread has exited.  Entry 0 is never taken, it
  * is what ios_lookup_thread falls back to.  Neither is an exited thread's entry

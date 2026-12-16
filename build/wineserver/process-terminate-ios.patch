@@ -1,0 +1,24 @@
+diff --git a/server/process.c b/server/process.c
+--- a/server/process.c
++++ b/server/process.c
+@@ -946,6 +946,20 @@ static void terminate_process( struct process *process, struct thread *skip, int
+ {
+     struct thread *thread;
+ 
++#ifdef WINE_IOS
++    /* Close the server end of the master socket so the client sees POLLHUP.
++     * A killed pseudo-process's threads can stay parked in guest waits forever
++     * and never reach the normal exit path; the client's
++     * ios_wow_reclaim_dead_windows uses this EOF to release the dead window
++     * and reclaim its FEX host views. */
++    if (process->msg_fd && !((current && current->process == process) || (skip && skip->process == process)))
++    {
++        fprintf( stderr, "[srv-kill] terminate_process pid=%04x peb=%llx closing master for client reclaim rev=ml1381\n",
++                 process->id, (unsigned long long)process->peb );
++        release_object( process->msg_fd );
++        process->msg_fd = NULL;
++    }
++#endif
+     grab_object( process );  /* make sure it doesn't get freed when threads die */
+     process->is_terminating = 1;
+ 

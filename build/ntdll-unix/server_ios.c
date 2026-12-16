@@ -27,6 +27,7 @@
 #ifdef WINE_IOS
 #include "../../app/Madeira/SteamUIDiagnostics.h"
 #include <os/log.h>
+#include <poll.h>
 #include <pthread.h>
 #include <dlfcn.h>
 #include <mach/mach.h>
@@ -213,6 +214,40 @@ static int ios_current_fd_socket(void)
 {
     int i = ios_proc_socket_index();
     return (i >= 0) ? ios_proc_sockets[i].fd : fd_socket;
+}
+
+/* Has the server closed its end of this fd?  On iOS terminate_process() closes
+ * the server end of the master socket so the client can see the process has
+ * been killed even when all its worker threads stay parked in guest waits. */
+static int ios_master_fd_closed( int fd )
+{
+    struct pollfd pfd;
+
+    if (fd < 0) return 0;
+    pfd.fd = fd;
+    pfd.events = 0;
+    pfd.revents = 0;
+    return poll( &pfd, 1, 0 ) > 0 && (pfd.revents & (POLLHUP | POLLERR | POLLNVAL));
+}
+
+/* TRUE when the pseudo-process that owns peb was terminated by the server.
+ * Returns FALSE for a live process and for an unknown/already removed slot. */
+int ios_proc_socket_dead( void *peb )
+{
+    int i, n, fd = -1;
+
+    if (!peb) return 0;
+    pthread_mutex_lock( &ios_proc_sockets_lock );
+    n = ios_proc_socket_count;
+    if (n > IOS_MAX_PROC_SOCKETS) n = IOS_MAX_PROC_SOCKETS;
+    for (i = 0; i < n; i++)
+        if (ios_proc_sockets[i].peb == peb)
+        {
+            fd = ios_proc_sockets[i].fd;
+            break;
+        }
+    pthread_mutex_unlock( &ios_proc_sockets_lock );
+    return ios_master_fd_closed( fd );
 }
 
 /* Per-process process_exiting flag (used by NtTerminateProcess). A global

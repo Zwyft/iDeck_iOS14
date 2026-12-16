@@ -41,13 +41,36 @@ teardown = source[source.index('static int ios_wow_window_teardown( ULONG_PTR ba
 teardown = teardown[:teardown.index('\n}\n')]
 assert 'ios_fex_reclaim_dead_views( dead_peb, &fex_bytes )' in teardown
 assert 'freed %u FEX host view(s)' in teardown
-fex_views = source[source.index('static unsigned ios_fex_reclaim_dead_views('):]
+fex_views = source[source.index('static unsigned ios_fex_reclaim_dead_views( void *dead_peb, size_t *bytes_out )\n{'):]
 fex_views = fex_views[:fex_views.index('\n}\n') + 2]
 assert 'view->ios_owner != dead_peb' in fex_views and 'delete_view( batch[i] );' in fex_views
 assert 'return fex_deleted;' in fex_views
 reclaim = source[source.index('static int ios_wow_reclaim_dead_windows('):]
 reclaim = reclaim[:reclaim.index('\n}\n')]
-assert 'return torn;' in reclaim
+assert 'ios_fex_reclaim_dead_window( base, dead_peb )' in reclaim
+assert 'if (fex_deleted) reclaimed++;' in reclaim
+assert 'return reclaimed;' in reclaim
+assert 'ios_proc_socket_dead( candidate_peb )' in reclaim
+assert 'ios_thread_registry_range_quiescent( base, IOS_WOW_WINDOW_SIZE )' in reclaim
+signal_source = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
+assert 'int ios_thread_registry_range_quiescent( uintptr_t base, uintptr_t size )' in signal_source
+assert 'info.run_state == TH_STATE_RUNNING' in signal_source
+fex_window = source[source.index('static unsigned ios_fex_reclaim_dead_window( ULONG_PTR base, void *dead_peb )\n{'):]
+fex_window = fex_window[:fex_window.index('\n}\n') + 2]
+assert 'ios_fex_reclaim_dead_views( dead_peb, &fex_bytes )' in fex_window
+assert 'freed %u FEX host view(s)' in fex_window
+server_source = (root / 'build/ntdll-unix/server_ios.c').read_text()
+assert 'ios_master_fd_closed( int fd )' in server_source
+assert 'POLLHUP | POLLERR | POLLNVAL' in server_source
+assert 'int ios_proc_socket_dead( void *peb )' in server_source
+assert 'ios_master_fd_closed( fd )' in server_source
+build_source = (root / 'build/wineserver/build.sh').read_text()
+assert 'process-terminate-ios.patch' in build_source
+assert '"process_ios:$PROCESS_SRC:process.o"' in build_source
+patch_source = (root / 'build/wineserver/process-terminate-ios.patch').read_text()
+assert 'terminate_process(' in patch_source and 'process->msg_fd' in patch_source
+assert 'release_object( process->msg_fd )' in patch_source
+assert 'current->process == process' in patch_source
 alloc = source[source.index('static NTSTATUS allocate_virtual_memory('):]
 alloc = alloc[:alloc.index('\n}\n')]
 assert 'ios_wow_reclaim_dead_windows() > 0' in alloc and 'return allocate_virtual_memory(' in alloc
