@@ -1,0 +1,24 @@
+diff --git a/server/thread.c b/server/thread.c
+index ea1c2ad8f50..74eccd93ab4 100644
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -1746,7 +1746,10 @@ static inline struct list *get_apc_queue( struct thread *thread, enum apc_type t
+ /* check if thread is currently waiting for a (system) apc */
+ static inline int is_in_apc_wait( struct thread *thread )
+ {
+-    return (is_thread_suspended( thread ) || (thread->wait && (thread->wait->flags & SELECT_INTERRUPTIBLE)));
++    /* A suspended thread with no wait has nothing to wake, and on iOS there is
++     * no task port to interrupt it. Never pick it: the APC would hang there
++     * until the target runs or exits. */
++    return (thread->wait && (is_thread_suspended( thread ) || (thread->wait->flags & SELECT_INTERRUPTIBLE)));
+ }
+ 
+ #ifdef WINE_IOS
+@@ -1842,6 +1845,7 @@ static struct thread *ios_process_apc_fallback( struct process *process, const s
+     LIST_FOR_EACH_ENTRY( candidate, &process->thread_list, struct thread, proc_entry )
+     {
+         if (candidate->state == TERMINATED) continue;
++        if (is_thread_suspended( candidate ) && !candidate->wait) continue;
+         count++;
+         if (count <= 16 || !(count & 1023))
+             fprintf( stderr, "[process-apc] ml2015 #%u type=%u pid %04x has no waiting thread -> queued on %04x "

@@ -31503,6 +31503,103 @@ static unsigned int get_basic_memory_info( HANDLE process, LPCVOID addr,
 
     if (process != NtCurrentProcess())
     {
+#ifdef WINE_IOS
+        ULONG_PTR base, limit, region_addr, region_end;
+        mach_vm_address_t mach_addr;
+        mach_vm_size_t region_size;
+        vm_region_basic_info_data_64_t region_info;
+        mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+        mach_port_t object_name = MACH_PORT_NULL;
+        vm_prot_t prot;
+        kern_return_t ret;
+
+        /* Pseudo-processes on iOS share one Mach task, so a remote query does
+         * not need an APC in the target. Read the shared task map directly;
+         * this also works while the target is suspended. */
+        SERVER_START_REQ( get_process_info )
+        {
+            req->handle = wine_server_obj_handle( process );
+            status = wine_server_call( req );
+        }
+        SERVER_END_REQ;
+        if (status) return status;
+
+        base = ROUND_ADDR( addr, page_mask );
+        if (is_beyond_limit( (const void *)base, 1, working_set_limit ))
+            return STATUS_INVALID_PARAMETER;
+        limit = (ULONG_PTR)working_set_limit;
+        memset( info, 0, sizeof(*info) );
+        info->BaseAddress = (void *)base;
+
+        mach_addr = base;
+        ret = mach_vm_region( mach_task_self(), &mach_addr,
+                              &region_size, VM_REGION_BASIC_INFO_64,
+                              (vm_region_info_t)&region_info, &count, &object_name );
+        if (object_name != MACH_PORT_NULL)
+            mach_port_deallocate( mach_task_self(), object_name );
+        region_addr = (ULONG_PTR)mach_addr;
+
+        if (ret != KERN_SUCCESS || region_addr > base)
+        {
+            region_end = limit;
+            if (ret == KERN_SUCCESS && region_addr < limit) region_end = region_addr;
+            info->RegionSize = region_end - base;
+            info->State = MEM_FREE;
+            info->Protect = PAGE_NOACCESS;
+            if (res_len) *res_len = sizeof(*info);
+            return STATUS_SUCCESS;
+        }
+
+        region_end = region_addr + region_size;
+        if (region_end < region_addr || region_end > limit) region_end = limit;
+        if (region_end <= base)
+        {
+            info->RegionSize = limit - base;
+            info->State = MEM_FREE;
+            info->Protect = PAGE_NOACCESS;
+            if (res_len) *res_len = sizeof(*info);
+            return STATUS_SUCCESS;
+        }
+
+        prot = region_info.protection;
+        info->RegionSize = region_end - base;
+        info->AllocationBase = (void *)region_addr;
+        info->Type = MEM_PRIVATE;
+        if (prot == VM_PROT_NONE)
+        {
+            info->State = MEM_RESERVE;
+            info->Protect = PAGE_NOACCESS;
+            info->AllocationProtect = PAGE_NOACCESS;
+        }
+        else
+        {
+            DWORD win_prot;
+
+            if (prot & VM_PROT_EXECUTE)
+            {
+                if ((prot & (VM_PROT_READ | VM_PROT_WRITE)) == (VM_PROT_READ | VM_PROT_WRITE))
+                    win_prot = PAGE_EXECUTE_READWRITE;
+                else if (prot & VM_PROT_READ)
+                    win_prot = PAGE_EXECUTE_READ;
+                else if (prot & VM_PROT_WRITE)
+                    win_prot = PAGE_EXECUTE_READWRITE;
+                else
+                    win_prot = PAGE_EXECUTE;
+            }
+            else if (prot & VM_PROT_WRITE)
+                win_prot = PAGE_READWRITE;
+            else if (prot & VM_PROT_READ)
+                win_prot = PAGE_READONLY;
+            else
+                win_prot = PAGE_NOACCESS;
+
+            info->State = MEM_COMMIT;
+            info->Protect = win_prot;
+            info->AllocationProtect = win_prot;
+        }
+        if (res_len) *res_len = sizeof(*info);
+        return STATUS_SUCCESS;
+#else
         union apc_call call;
         union apc_result result;
 
@@ -31527,6 +31624,7 @@ static unsigned int get_basic_memory_info( HANDLE process, LPCVOID addr,
             if (res_len) *res_len = sizeof(*info);
         }
         return result.virtual_query.status;
+#endif
     }
 
     if ((status = fill_basic_memory_info( addr, info ))) return status;

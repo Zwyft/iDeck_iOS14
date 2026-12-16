@@ -12,6 +12,19 @@ SHIMS_DIR="$REPO_ROOT/build/ntdll-unix/shims"
 OBJ_DIR="$BUILD_DIR/obj"
 mkdir -p "$OBJ_DIR"
 
+# The pinned Wine submodule carries server/thread.c. Apply the APC safety-net
+# fix to a build copy because the submodule's remote does not take this
+# account's pushes. If a newer Wine pin already has the fix, compile it as is.
+THREAD_SRC="$WINE_SRC/server/thread.c"
+APC_PATCH="$BUILD_DIR/thread-apc-suspend.patch"
+if [ -f "$APC_PATCH" ] && ! grep -q 'A suspended thread with no wait has nothing to wake' "$THREAD_SRC"; then
+    rm -rf "$OBJ_DIR/patch-src"
+    mkdir -p "$OBJ_DIR/patch-src/server"
+    cp "$THREAD_SRC" "$OBJ_DIR/patch-src/server/thread.c"
+    patch -s -p1 -d "$OBJ_DIR/patch-src" < "$APC_PATCH"
+    THREAD_SRC="$OBJ_DIR/patch-src/server/thread.c"
+fi
+
 # A clean checkout has no prebuilt archive. Build the unchanged members
 # from the pinned Wine tree below before replacing the iOS-specific ones.
 if [ ! -f "$OBJ_DIR/libwineserver.a" ] && [ -f "$APP_LIB" ]; then
@@ -91,7 +104,7 @@ PATCHED_FILES=(
     "winstation:$WINE_SRC/server/winstation.c:winstation.o"
     # task#32 Steam: stop_thread Mach-based context capture (iOS signal
     # suspend is dead) lives in the submodule's thread.c
-    "thread:$WINE_SRC/server/thread.c:thread.o"
+    "thread:$THREAD_SRC:thread.o"
     # ml1058: in-process synchronisation. The archive's copy was compiled with no
     # ntsync header, i.e. as the all-stubs variant; build the real one against the
     # userspace driver in build/madsync.
