@@ -31504,7 +31504,7 @@ static unsigned int get_basic_memory_info( HANDLE process, LPCVOID addr,
     if (process != NtCurrentProcess())
     {
 #ifdef WINE_IOS
-        ULONG_PTR base, limit, region_addr, region_end;
+        ULONG_PTR base, limit, region_addr, region_end, guest_base = 0;
         mach_vm_address_t mach_addr;
         mach_vm_size_t region_size;
         vm_region_basic_info_data_64_t region_info;
@@ -31520,14 +31520,19 @@ static unsigned int get_basic_memory_info( HANDLE process, LPCVOID addr,
         {
             req->handle = wine_server_obj_handle( process );
             status = wine_server_call( req );
+            if (!status) guest_base = ios_wow_base_for_peb( wine_server_get_ptr( reply->peb ) );
         }
         SERVER_END_REQ;
         if (status) return status;
 
+        /* A 32-bit target keeps guest 0 at guest_base; the WoW64 layer leaves a
+         * NULL query address NULL, so translate it here like any other guest
+         * address.  A 64-bit target has guest_base 0. */
+        if (!addr && guest_base) addr = (LPCVOID)guest_base;
         base = ROUND_ADDR( addr, page_mask );
-        if (is_beyond_limit( (const void *)base, 1, working_set_limit ))
+        limit = guest_base ? guest_base + IOS_WOW_WINDOW_SIZE : (ULONG_PTR)working_set_limit;
+        if (is_beyond_limit( (const void *)base, 1, (void *)limit ))
             return STATUS_INVALID_PARAMETER;
-        limit = (ULONG_PTR)working_set_limit;
         memset( info, 0, sizeof(*info) );
         info->BaseAddress = (void *)base;
 
@@ -31562,7 +31567,8 @@ static unsigned int get_basic_memory_info( HANDLE process, LPCVOID addr,
         }
 
         prot = region_info.protection;
-        info->RegionSize = region_end - base;
+        info->BaseAddress = (void *)region_addr;
+        info->RegionSize = region_end - region_addr;
         info->AllocationBase = (void *)region_addr;
         info->Type = MEM_PRIVATE;
         if (prot == VM_PROT_NONE)
