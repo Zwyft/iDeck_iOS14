@@ -67,6 +67,10 @@ extern void ios_wow_session_arm(void);
 /* Reserve a window for the calling thread.  Idempotent per thread.  Returns
  * STATUS_NO_MEMORY when the address map cannot afford another window. */
 extern NTSTATUS ios_wow_window_reserve(void);
+/* Reserve a NEW window for a 32-bit child pseudo-process.  A child must not
+ * share its parent's window even if its boot thread still carries the parent's
+ * TEB/PEB.  Returns STATUS_NO_MEMORY when no slot is free. */
+extern NTSTATUS ios_wow_window_reserve_child(void);
 /* Bind the window reserved on this thread to a pseudo-process. */
 extern void ios_wow_window_bind( void *peb_id );
 /* Release a pseudo-process's window (process EXIT).  The slot stops resolving

@@ -3664,7 +3664,7 @@ DECLSPEC_EXPORT void wine_ios_child_main( int argc, char *argv[], int child_fd_s
         if (child_is_i386)
         {
             CHILD_STAGE( "guest-window-reserve" );
-            status = ios_wow_window_reserve();
+            status = ios_wow_window_reserve_child();
             dprintf(STDERR_FILENO, "[Wine child] i386 image %s machine=0x%x window=%p reserve=0x%x\n",
                     argc > 1 ? argv[1] : "(none)", ios_child_main_machine,
                     (void *)ios_wow_base(), (unsigned)status);

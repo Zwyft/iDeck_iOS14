@@ -142,6 +142,9 @@ static NTSTATUS reuse_status;
 static int reuse_new_mappings;
 static int dead_owner, dead_owner_runs;
 static ULONG_PTR dead_owner_first, dead_owner_after;
+static int child_window;
+static ULONG_PTR child_parent, child_new;
+static NTSTATUS child_status;
 int ios_thread_registry_range_busy( uintptr_t base, uintptr_t size ) { (void)base; (void)size; return range_busy; }
 static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned guard_owned )
 { (void)base; (void)dead_peb; (void)guard_owned; teardowns++; return 1; }
@@ -154,6 +157,18 @@ static void *proc( void *arg ) {                /* one 32-bit pseudo-process boo
     current_teb = (void *)(next_teb += 0x1000);
     last_status = ios_wow_window_reserve();
     b = ios_wow_base();
+    if (child_window) {
+        ios_wow_window_bind( (void *)0x12345000 );
+        fake_current_peb = (void *)0x12345000;
+        current_teb = (void *)(b + 0x1000);       /* the parent's live window */
+        child_parent = b;
+        child_status = ios_wow_window_reserve_child();
+        child_new = ios_wow_base();
+        last_status = child_status; last_base = child_new;
+        pthread_mutex_lock( &gate ); done = 1; pthread_cond_broadcast( &cond );
+        pthread_mutex_unlock( &gate );
+        return NULL;
+    }
     if (dead_owner && dead_owner_runs++ == 0) {
         ios_wow_window_bind( (void *)0x12345000 );
         fake_current_peb = (void *)0x12345000;
@@ -245,6 +260,14 @@ int main( int argc, char **argv ) {
                 (unsigned long long)last_base );
         return 0;
     }
+    if (!strcmp( mode, "child-window" )) {
+        child_window = 1;
+        run_proc( 0 );
+        printf( "child-window parent=%llx status=%x child=%llx\n",
+                (unsigned long long)child_parent, (unsigned)child_status,
+                (unsigned long long)child_new );
+        return 0;
+    }
     if (!strcmp( mode, "procs" )) {
         int i, n = atoi( argv[3] );
         for (i = 0; i < n; i++) {
@@ -325,6 +348,12 @@ with tempfile.TemporaryDirectory() as t:
     assert m and m.group(1) == m.group(2) and m.group(1) != m.group(3), out + err
     assert "dead slot" in err and "still serves TEB" in err, err
     print("PASS: a released window still serves its own worker thread, and the next process takes another slot")
+
+    out, err = run(exe, "child-window", TABLET)
+    m = re.search(r"child-window parent=(\w+) status=0 child=(\w+)\n", out)
+    assert m and m.group(1) != m.group(2), out + err
+    assert "(child)" in err, err
+    print("PASS: a 32-bit child boot with the parent's live TEB/PEB gets its own window")
 
     out, err = run(exe, "procs", TABLET, "3", "0")
     b0 = re.search(r"proc0 status=0 base=(\w+) new_mappings=1\n", out)
