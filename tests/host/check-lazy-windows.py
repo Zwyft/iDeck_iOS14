@@ -7,8 +7,9 @@ Compiles the production guest-window registry and placement code against a fake 
     not armed, and map_view's top-down bias never consults the candidate slot;
   - a 32-bit main image published by the app arms the session and reserves exactly ONE window
     ahead of time, which the main thread then adopts without another mapping;
-  - on a 63 GB map each 32-bit process gets exactly one window, at most four are alive at once,
-    and a fifth is refused cleanly with STATUS_NO_MEMORY;
+  - on a 63 GB map each 32-bit process gets exactly one window, adjacent windows share one
+    guard page, at most seven are alive at once, and an eighth is refused cleanly with
+    STATUS_NO_MEMORY;
   - an exited process's window is reused by the next 32-bit process without a new mapping;
   - a 40 GB map refuses the first window cleanly;
   - MADEIRA_WOW_PLACEHOLDERS=1 restores ahead-of-time placeholders (bounded on a small map);
@@ -307,6 +308,7 @@ int main( int argc, char **argv ) {
     fake_max = strtoull( argv[2], NULL, 0 );
     add_region( 0x100000000ULL, 0x300000000ULL, 1 );          /* image, malloc zones, shared cache */
     add_region( 0x7000000000ULL, 0x7038000000ULL, 1 );        /* JIT pool RW alias */
+    if (!strcmp( mode, "tablet-occ" )) add_region( 0x400000000ULL, 0x480000000ULL, 0 );  /* the iPad's 128 MB region */
     if (fake_max > IOS_CAGE_BASE + IOS_CAGE_REAL_SIZE && strcmp( mode, "bias" )) { add_region( IOS_CAGE_BASE, IOS_CAGE_BASE + IOS_CAGE_REAL_SIZE, 0 ); ios_cage_holdback_live = 1; }
     if (!strcmp( mode, "main-i386" )) ios_main_image_i386 = 1;
     ios_wow_session_start();                                   /* the virtual_init hook */
@@ -399,7 +401,7 @@ int main( int argc, char **argv ) {
                 (unsigned long long)ldr_child_lookup, (unsigned long long)ldr_child_start );
         return 0;
     }
-    if (!strcmp( mode, "procs" )) {
+    if (!strcmp( mode, "procs" ) || !strcmp( mode, "tablet-occ" )) {
         int i, n = atoi( argv[3] );
         for (i = 0; i < n; i++) {
             int before = mmap_calls;
@@ -562,12 +564,14 @@ with tempfile.TemporaryDirectory() as t:
     assert re.search(r"main status=0 base=7100000000 new_mappings=0", out), out + err
     print("PASS: a published 32-bit main image reserves exactly one window at virtual_init, then adopts it")
 
-    out, err = run(exe, "procs", TABLET, "5")
-    for i in range(4):
-        assert re.search(r"proc%d status=0 base=[4-9a]00000000 new_mappings=1\n" % i, out), out + err
-    assert "proc4 status=c0000017 base=0 new_mappings=0" in out, out + err
-    assert "refused: map too small" in err and "4 of at most 4 live" in err, err
-    print("PASS: 63 GB map: one window per 32-bit process, at most four alive, the fifth refused cleanly")
+    out, err = run(exe, "tablet-occ", TABLET, "8")
+    for i in range(7):
+        base = 0x500000000 + i * 0x100000000
+        assert re.search(r"proc%d status=0 base=%x new_mappings=1\n" % (i, base), out), out + err
+    assert "proc7 status=c0000017 base=0 new_mappings=0" in out, out + err
+    assert "refused: map too small" in err and "7 of at most 7 live" in err, err
+    assert "600000000: reserved 4GB sharing" in err, err
+    print("PASS: iPad 63 GB map (0x400000000 occupied): seven adjacent guard-shared windows 0x500000000..0xb00000000, the eighth refused cleanly")
 
     out, err = run(exe, "dead-busy", TABLET)
     m = re.search(r"dead-busy first=(\w+) second_status=0 second=(\w+) new_mappings=1 teardowns=0\n", out)
@@ -650,7 +654,7 @@ with tempfile.TemporaryDirectory() as t:
     print("PASS: 40 GB map: the first window is refused cleanly")
 
     out, err = run(exe, "64bit", TABLET, env={"MADEIRA_WOW_PLACEHOLDERS": "1"})
-    assert "start armed=1 mmap=4 taskinfo=1 windows=0 placeholders=4" in out, out + err
+    assert "start armed=1 mmap=7 taskinfo=1 windows=0 placeholders=7" in out, out + err
     out, err = run(exe, "64bit", BIG, env={"MADEIRA_WOW_PLACEHOLDERS": "1"})
     assert "start armed=1" in out and "placeholders=1" in out, out + err   # 0x72 is the holdback
     print("PASS: MADEIRA_WOW_PLACEHOLDERS=1 restores ahead-of-time placeholders, bounded on a small map")

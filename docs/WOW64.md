@@ -66,7 +66,9 @@ Nothing is reserved for 32-bit support until a 32-bit program needs it.
   `[wow-window] refused: map too small` line) when the map is smaller than
   `MADEIRA_WOW_MIN_MAP_GB` or when taking it would leave less than
   `MADEIRA_WOW_MIN_FREE_GB` of free VA outside it. At most
-  `MADEIRA_WOW_SMALL_VA_SLOTS` windows are alive at once on a small map.
+  `MADEIRA_WOW_SMALL_VA_SLOTS` windows are alive at once on a small map
+  (default 7; adjacent slots share one guard page, the lower window's overrun
+  guard being the upper window's unmapped guest page 0).
 - Large maps use the band below the 64-bit Chromium pools (slots at
   `0x7100000000` and `0x7200000000`); the `[cage]` holdback is carved only for
   a second concurrent 32-bit process, and a spill slot below the FEX host band
@@ -232,7 +234,7 @@ the switch is only consulted for a WoW64 process, window or thread.
 | Switch | Default | Scope | Effect |
 |---|---|---|---|
 | `MADEIRA_WOW_PLACEHOLDERS` | 0 | session | 1: reserve every window slot at session start (the old behaviour) |
-| `MADEIRA_WOW_SMALL_VA_SLOTS` | 4 | 32-bit | Most windows alive at once on a small map |
+| `MADEIRA_WOW_SMALL_VA_SLOTS` | 7 | 32-bit | Most windows alive at once on a small map |
 | `MADEIRA_WOW_MIN_MAP_GB` | 48 | 32-bit | Refuse a window on a map smaller than this |
 | `MADEIRA_WOW_MIN_FREE_GB` | 8 | 32-bit | Refuse a window that would leave less free VA than this outside it |
 | `MADEIRA_WOW_EXTRA_WINDOW` | on | 32-bit | Allow a window carved from the `[cage]` holdback tail for a second process |

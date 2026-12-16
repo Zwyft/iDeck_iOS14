@@ -10536,10 +10536,17 @@ static unsigned long ios_wow_env_ulong( const char *name, unsigned long dflt )
  * and its guard page fit), and clear of the top-down furniture that packs
  * down from the end of the map.
  *
+ * Adjacent candidates share ONE guard page: the overrun guard of the window
+ * at B is the PROT_NONE page 0 of the window at B+4GB (a 32-bit process never
+ * maps the first 16 KB of its VA).  That turns the four 8GB-apart slots into
+ * seven consecutive slots (0x500000000..0xb00000000 on a device where
+ * 0x400000000 is occupied), enough for steam.exe and its helpers.
+ *
  * ios_wow_small_va_slots is then the MAXIMUM number of windows alive at once
- * (MADEIRA_WOW_SMALL_VA_SLOTS, default 4): windows are reserved one at a time,
+ * (MADEIRA_WOW_SMALL_VA_SLOTS, default 7): windows are reserved one at a time,
  * when a 32-bit process starts, never ahead of time.  0 on a large map.
  */
+#define IOS_WOW_SMALL_VA_SLOTS_DEFAULT 7
 static unsigned ios_wow_small_va_slots;
 static void ios_wow_band( ULONG_PTR *floor, ULONG_PTR *ceil )
 {
@@ -10555,7 +10562,8 @@ static void ios_wow_band( ULONG_PTR *floor, ULONG_PTR *ceil )
         ULONG_PTR top = kern_max & ~(IOS_WOW_WINDOW_SIZE - 1);
         ULONG_PTR lo  = (ULONG_PTR)0x400000000ULL;                      /* 16 GB */
         ULONG_PTR hi  = top > 2 * IOS_WOW_WINDOW_SIZE ? top - 2 * IOS_WOW_WINDOW_SIZE : 0;
-        unsigned long want = ios_wow_env_ulong( "MADEIRA_WOW_SMALL_VA_SLOTS", 4 );
+        unsigned long want = ios_wow_env_ulong( "MADEIRA_WOW_SMALL_VA_SLOTS",
+                                               IOS_WOW_SMALL_VA_SLOTS_DEFAULT );
 
         if (want < 1) want = 1;
         if (want > IOS_WOW_MAX_WINDOWS) want = IOS_WOW_MAX_WINDOWS;
@@ -10703,6 +10711,25 @@ static int ios_wow_window_try_separate_guard( ULONG_PTR base, ULONG_PTR guard )
     return 1;
 }
 
+/* On a small map, adjacent slots share the lower window's OWN overrun guard
+ * page: it is already PROT_NONE at `base` and stays that way while the lower
+ * window, placeholder or its successor exists.  It becomes this window's
+ * unmapped page 0 (guest 0x0..guard-1, never mapped by a 32-bit process), so
+ * only [base+guard, base+4GB) and a new overrun guard have to be mapped. */
+static int ios_wow_lower_guard_owned( ULONG_PTR base )
+{
+    unsigned i;
+
+    if (base < IOS_WOW_WINDOW_SIZE) return 0;
+    for (i = 0; i < ios_wow_window_count; i++)
+        if (ios_wow_windows[i].base == base - IOS_WOW_WINDOW_SIZE &&
+            ios_wow_windows[i].guard_owned) return 1;
+    for (i = 0; i < ios_wow_placeholder_count; i++)
+        if (ios_wow_placeholders[i].base == base - IOS_WOW_WINDOW_SIZE &&
+            ios_wow_placeholders[i].guard_owned) return 1;
+    return 0;
+}
+
 static int ios_wow_window_try( ULONG_PTR base, unsigned *guard_owned )
 {
     ULONG_PTR guard = ios_wow_guard_size();
@@ -10763,6 +10790,34 @@ static int ios_wow_window_try( ULONG_PTR base, unsigned *guard_owned )
     {
         *guard_owned = 1;
         return 1;
+    }
+
+    /* small map: share the OWNED guard page of the adjacent lower window as
+     * this window's page 0.  Try to own a new guard above; otherwise borrow
+     * an inaccessible neighbour there as before. */
+    if (ios_wow_small_va_slots && ios_wow_lower_guard_owned( base ) &&
+        ios_wow_guard_neighbour_blocked( base, guard ))
+    {
+        if (ios_wow_band_ok( base, IOS_WOW_WINDOW_SIZE + guard ) &&
+            anon_mmap_tryfixed( (void *)(base + guard), IOS_WOW_WINDOW_SIZE,
+                                PROT_NONE, MAP_NORESERVE ) != MAP_FAILED)
+        {
+            mmap_add_reserved_area( (void *)base, IOS_WOW_WINDOW_SIZE + guard );
+            *guard_owned = 1;
+            dprintf( 2, "[wow-window] B=%p: reserved 4GB sharing the lower window's guard page as page 0 (+0x%llx)\n",
+                     (void *)base, (unsigned long long)guard );
+            return 1;
+        }
+        if (ios_wow_guard_neighbour_blocked( base + IOS_WOW_WINDOW_SIZE, guard ) &&
+            anon_mmap_tryfixed( (void *)(base + guard), IOS_WOW_WINDOW_SIZE - guard,
+                                PROT_NONE, MAP_NORESERVE ) != MAP_FAILED)
+        {
+            mmap_add_reserved_area( (void *)base, IOS_WOW_WINDOW_SIZE );
+            dprintf( 2, "[wow-window] B=%p: reserved 4GB sharing the lower window's guard page as page 0; "
+                        "upper guard BORROWED from %p\n",
+                     (void *)base, (void *)(base + IOS_WOW_WINDOW_SIZE) );
+            return 1;
+        }
     }
 
     /* an exactly-4GB gap: borrow the guard from the neighbour if — and only
@@ -14342,7 +14397,9 @@ static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned gua
         set_page_vprot( (void *)base, IOS_WOW_WINDOW_SIZE, 0 );
 
     /* 3. ONE fixed mapping over the whole window.  Deliberately not munmap +
-     *    mmap: that would open the hole this whole mechanism exists to close. */
+     *    mmap: that would open the hole this whole mechanism exists to close.
+     *    This range excludes the guard page at base+4GB (the next adjacent
+     *    window's shared page 0), which stays PROT_NONE. */
     if (anon_mmap_fixed( (void *)base, IOS_WOW_WINDOW_SIZE, PROT_NONE, MAP_NORESERVE ) == MAP_FAILED)
     {
         server_leave_uninterrupted_section( &virtual_mutex, &sigset );
