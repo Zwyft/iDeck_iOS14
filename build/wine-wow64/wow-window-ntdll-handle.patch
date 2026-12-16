@@ -1,0 +1,51 @@
+diff --git a/dlls/wow64/syscall.c b/dlls/wow64/syscall.c
+index 2fd5918d612..96701ab7d2c 100644
+--- a/dlls/wow64/syscall.c
++++ b/dlls/wow64/syscall.c
+@@ -1127,6 +1127,8 @@ static DWORD WINAPI process_init( RTL_RUN_ONCE *once, void *param, void **contex
+     SYSTEM_BASIC_INFORMATION info;
+     ULONG *p__wine_syscall_dispatcher, *p__wine_unix_call_dispatcher;
+     const SYSTEM_SERVICE_TABLE *psdwhwin32;
++    SYSTEM_DLL_INIT_BLOCK *init_block;
++    ULONG_PTR ntdll_handle = 0;
+ 
+     RtlWow64GetProcessMachines( GetCurrentProcess(), &current_machine, &native_machine );
+     if (!current_machine) current_machine = native_machine;
+@@ -1232,10 +1234,33 @@ static DWORD WINAPI process_init( RTL_RUN_ONCE *once, void *param, void **contex
+ 
+     pBTCpuProcessInit();
+ 
+-    /* ntdll_handle is published as the 32-bit ntdll's
+-     * GUEST base (like every other LdrSystemDllInitBlock entry, which end up
+-     * in 32-bit CONTEXT registers); turn it back into a host module here. */
+-    module = (HMODULE)guest_ptr32( (ULONG)pLdrSystemDllInitBlock->ntdll_handle );
++    /* iOS-Madeira: each pseudo-process has its own 32-bit LdrSystemDllInitBlock,
++     * reachable through NtQueryInformationProcess(1011).  The shared native
++     * block is no longer updated by the unix loader (it is shared by every
++     * pseudo-process), so prefer the current window's block.  On platforms
++     * whose ntdll does not know class 1011 the query fails and the shared
++     * block remains the fallback, exactly as before. */
++    if (!NtQueryInformationProcess( GetCurrentProcess(), (PROCESSINFOCLASS)1011,
++                                    &ntdll_handle, sizeof(ntdll_handle), NULL ) && ntdll_handle)
++    {
++        module = (HMODULE)guest_ptr32( (ULONG)ntdll_handle );
++        init_block = RtlFindExportedRoutineByName( module, "LdrSystemDllInitBlock" );
++        if (init_block)
++        {
++            static SYSTEM_DLL_INIT_BLOCK window_init_block;
++
++            window_init_block = *init_block;
++            window_init_block.ntdll_handle = ntdll_handle;
++            pLdrSystemDllInitBlock = &window_init_block;
++        }
++    }
++    else
++    {
++        /* ntdll_handle is published as the 32-bit ntdll's
++         * GUEST base (like every other LdrSystemDllInitBlock entry, which end up
++         * in 32-bit CONTEXT registers); turn it back into a host module here. */
++        module = (HMODULE)guest_ptr32( (ULONG)pLdrSystemDllInitBlock->ntdll_handle );
++    }
+     init_image_mapping( module );
+     GET_PTR( KiRaiseUserExceptionDispatcher );
+     GET_PTR( __wine_syscall_dispatcher );
