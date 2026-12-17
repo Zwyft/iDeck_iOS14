@@ -11233,7 +11233,7 @@ void __attribute__((weak)) d3d9_native_window_teardown( unsigned long window_bas
  * next 32-bit pseudo-process, with no lock held.  At exit the dying thread is
  * still standing on its own TEB inside the window it would be unmapping. */
 static unsigned ios_fex_reclaim_dead_views( void *dead_peb, size_t *bytes_out );
-static unsigned ios_fex_reclaim_dead_window( ULONG_PTR base, void *dead_peb );
+extern void ios_proc_socket_release( void *peb );
 
 static int ios_wow_reclaim_dead_windows(void)
 {
@@ -11333,18 +11333,19 @@ static int ios_wow_reclaim_dead_windows(void)
             if ((!env || strcmp( env, "0" )) &&
                 ios_thread_registry_range_busy( base, IOS_WOW_WINDOW_SIZE ))
             {
-                unsigned fex_deleted = 0;
-
-                dprintf( 2, "[wow-window] B=%p: kept dead slot (owner peb=%p exited); a worker "
-                            "thread is still alive in its window (MADEIRA_WOW_LIVE_WINDOW_GUARD=0 "
-                            "disables the check)\n", (void *)base, dead_peb );
-                if (ios_thread_registry_range_quiescent( base, IOS_WOW_WINDOW_SIZE ))
-                    fex_deleted = ios_fex_reclaim_dead_window( base, dead_peb );
-                pthread_mutex_lock( &ios_wow_mutex );
-                ios_wow_windows[i].dead = 1;
-                pthread_mutex_unlock( &ios_wow_mutex );
-                if (fex_deleted) reclaimed++;
-                continue;
+                if (!ios_thread_registry_range_quiescent( base, IOS_WOW_WINDOW_SIZE ))
+                {
+                    dprintf( 2, "[wow-window] B=%p: kept dead slot (owner peb=%p exited); a worker "
+                                "thread is still running in its window (MADEIRA_WOW_LIVE_WINDOW_GUARD=0 "
+                                "disables the check)\n", (void *)base, dead_peb );
+                    pthread_mutex_lock( &ios_wow_mutex );
+                    ios_wow_windows[i].dead = 1;
+                    pthread_mutex_unlock( &ios_wow_mutex );
+                    continue;
+                }
+                dprintf( 2, "[wow-window] B=%p (owner peb=%p): parked dead slot is quiescent; "
+                            "reclaiming proc socket, master fd, fd cache and window slot\n",
+                         (void *)base, dead_peb );
             }
         }
 
@@ -11364,6 +11365,9 @@ static int ios_wow_reclaim_dead_windows(void)
             continue;
         }
 
+        /* The window and its fd cache are gone; release the proc socket and
+         * close the client master fd last, once teardown has succeeded. */
+        ios_proc_socket_release( dead_peb );
         pthread_mutex_lock( &ios_wow_mutex );
         /* free the registry entry and hand the reservation back to its
          * placeholder, unadopted, or drop it from the registry */
@@ -14397,26 +14401,6 @@ static unsigned ios_fex_reclaim_dead_views( void *dead_peb, size_t *bytes_out )
         fex_deleted += n;
     } while (n == ARRAY_SIZE(batch));
     if (bytes_out) *bytes_out = fex_bytes;
-    return fex_deleted;
-}
-
-/* Free the FEX host views owned by dead_peb while its 4 GB window must stay
- * reserved for parked worker threads.  Takes virtual_mutex itself; callers
- * hold no private lock. */
-static unsigned ios_fex_reclaim_dead_window( ULONG_PTR base, void *dead_peb )
-{
-    sigset_t sigset;
-    size_t fex_bytes = 0;
-    unsigned fex_deleted;
-
-    if (!dead_peb) return 0;
-    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
-    fex_deleted = ios_fex_reclaim_dead_views( dead_peb, &fex_bytes );
-    server_leave_uninterrupted_section( &virtual_mutex, &sigset );
-    if (fex_deleted)
-        dprintf( 2, "[wow-window] B=%p (owner peb=%p): freed %u FEX host view(s), %llu MB "
-                    "from a dead slot kept for live worker thread(s)\n",
-                 (void *)base, dead_peb, fex_deleted, (unsigned long long)(fex_bytes >> 20) );
     return fex_deleted;
 }
 

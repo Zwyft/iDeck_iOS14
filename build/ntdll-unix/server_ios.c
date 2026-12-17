@@ -498,6 +498,35 @@ void ios_proc_thread_exit( void *peb )
     if (dead_peb) ios_cleanup_terminated_process( dead_peb, fd, child_slot );
 }
 
+/* A server-killed process's parked workers are quiescent, so its dead guest
+ * window can be reclaimed without waiting for the workers to exit.  Drop its
+ * proc-socket entry, close the client master fd, release the child slot and
+ * its fd cache/process state.  Called by guest-window reclaim. */
+void ios_proc_socket_release( void *peb )
+{
+    int i, n, fd = -1, child_slot = -1, found = 0;
+
+    if (!peb) return;
+    pthread_mutex_lock( &ios_proc_sockets_lock );
+    n = ios_proc_socket_count;
+    if (n > IOS_MAX_PROC_SOCKETS) n = IOS_MAX_PROC_SOCKETS;
+    for (i = 0; i < n; i++)
+        if (ios_proc_sockets[i].peb == peb)
+        {
+            found = 1;
+            fd = ios_proc_sockets[i].fd;
+            child_slot = ios_proc_sockets[i].child_slot;
+            ios_proc_sockets[i].peb = NULL;
+            ios_proc_sockets[i].fd = -1;
+            ios_proc_sockets[i].exiting = FALSE;
+            ios_proc_sockets[i].threads = 0;
+            ios_proc_sockets[i].child_slot = -1;
+            break;
+        }
+    pthread_mutex_unlock( &ios_proc_sockets_lock );
+    if (found) ios_cleanup_terminated_process( peb, fd, child_slot );
+}
+
 /* madeira-bcd: is this the PEB of a child pseudo-process that has exited? A
  * thread whose TEB->Peb is listed is a zombie: the server's kill cannot signal
  * it on iOS, and its JIT copies are reclaimed. Lock-free (read from the Mach
