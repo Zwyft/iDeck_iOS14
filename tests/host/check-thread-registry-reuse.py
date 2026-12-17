@@ -18,6 +18,10 @@ which fake threads are alive, and checks:
     carries a FEX lock stamp are kept; an entry purged with its guest window and
     an exited thread's entry are reused; an unexpected thread_info failure
     counts as alive;
+  - ending workers only terminates parked threads with no FEX lock stamp and
+    no shared ntdll section stamp; a running or stamped worker stays busy, a
+    failed terminate stays suspended and busy, and a failed lock check resumes
+    the worker;
   - concurrent registrations never fill the same entry.
 Needs python3 and a C compiler.
 """
@@ -45,6 +49,8 @@ functions = '\n'.join(body(s) for s in (
     'int ios_thread_registry_purge_range( uintptr_t base, uintptr_t size )',
     'static int ios_thread_port_gone( thread_t port )',
     'int ios_thread_registry_range_busy( uintptr_t base, uintptr_t size )',
+    'static int ios_teb_lock_free( uintptr_t teb )',
+    'int ios_thread_registry_end_range( uintptr_t base, uintptr_t size )',
     'static int ios_thread_registry_reclaim( void )',
     'static int ios_thread_registry_add( thread_t pe_thread, uintptr_t teb, void *trampoline )',
     'static int ios_lookup_thread(thread_t mach_thread, uintptr_t *teb_out, void **tramp_out)',
@@ -77,22 +83,33 @@ typedef uint64_t mach_vm_address_t, mach_vm_size_t;
 #define THREAD_BASIC_INFO 3
 #define THREAD_BASIC_INFO_COUNT 10
 #define MACH_PORT_RIGHT_SEND 0
-struct thread_basic_info { int words[10]; };
+#define TH_STATE_RUNNING 1
+#define TH_STATE_STOPPED 2
+#define TH_STATE_WAITING 3
+#define TH_STATE_UNINTERRUPTIBLE 4
+struct thread_basic_info { int words[4]; int run_state; int more[5]; };
 static mach_port_t mach_task_self(void) { return 1; }
 
 /* fake threads: port FIRST_PORT + n is thread n */
 enum { FIRST_PORT = 0x1003, MAX_PORTS = 40000, TEBS = 1024, TEB_SIZE = 0x2000 };
 static unsigned char thread_state[MAX_PORTS];   /* 0 never created, 1 alive, 2 exited, 3 query fails */
+static unsigned char thread_run[MAX_PORTS];     /* 0 = WAITING */
+static unsigned char thread_suspended[MAX_PORTS];
+static unsigned char thread_terminate_fail[MAX_PORTS];
 static _Alignas(16) unsigned char teb_pool[TEBS][TEB_SIZE];
 static unsigned long mod_refs_calls;
 static kern_return_t thread_info(thread_t port, int flavor, thread_info_t info, mach_msg_type_number_t *count)
 {
     unsigned n = port - FIRST_PORT;
-    (void)flavor; (void)info; (void)count;
+    (void)flavor; (void)count;
     if (port < FIRST_PORT || n >= MAX_PORTS) return MACH_SEND_INVALID_DEST;
     switch (__atomic_load_n(&thread_state[n], __ATOMIC_ACQUIRE))
     {
-    case 1: return KERN_SUCCESS;
+    case 1:
+        if (info) ((struct thread_basic_info *)info)->run_state =
+            thread_suspended[n] ? TH_STATE_STOPPED :
+            (thread_run[n] ? thread_run[n] : TH_STATE_WAITING);
+        return KERN_SUCCESS;
     case 3: return KERN_FAILURE;
     default: return MACH_SEND_INVALID_DEST;   /* an exited thread leaves a dead name */
     }
@@ -113,6 +130,34 @@ static kern_return_t mach_port_mod_refs(mach_port_t task, thread_t port, int rig
     __atomic_add_fetch(&mod_refs_calls, 1, __ATOMIC_RELAXED);
     return KERN_SUCCESS;
 }
+static unsigned long terminate_calls, suspend_calls, resume_calls;
+static kern_return_t thread_terminate(thread_t port)
+{
+    unsigned n = port - FIRST_PORT;
+    if (port < FIRST_PORT || n >= MAX_PORTS) return MACH_SEND_INVALID_DEST;
+    if (__atomic_load_n(&thread_state[n], __ATOMIC_ACQUIRE) != 1) return KERN_FAILURE;
+    if (thread_terminate_fail[n]) return KERN_FAILURE;
+    __atomic_store_n(&thread_state[n], 2, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&terminate_calls, 1, __ATOMIC_RELAXED);
+    return KERN_SUCCESS;
+}
+static kern_return_t thread_suspend(thread_t port)
+{
+    unsigned n = port - FIRST_PORT;
+    if (port < FIRST_PORT || n >= MAX_PORTS) return MACH_SEND_INVALID_DEST;
+    if (__atomic_load_n(&thread_state[n], __ATOMIC_ACQUIRE) != 1) return KERN_FAILURE;
+    __atomic_store_n(&thread_suspended[n], 1, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&suspend_calls, 1, __ATOMIC_RELAXED);
+    return KERN_SUCCESS;
+}
+static kern_return_t thread_resume(thread_t port)
+{
+    unsigned n = port - FIRST_PORT;
+    if (port < FIRST_PORT || n >= MAX_PORTS) return MACH_SEND_INVALID_DEST;
+    __atomic_store_n(&thread_suspended[n], 0, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&resume_calls, 1, __ATOMIC_RELAXED);
+    return KERN_SUCCESS;
+}
 static unsigned long full_lines, reuse_lines, replace_lines;
 static void fake_err(const char *format, ...)
 {
@@ -131,13 +176,18 @@ static thread_t port_of(unsigned n) { return FIRST_PORT + n; }
 static uintptr_t teb_of(unsigned n) { return (uintptr_t)teb_pool[n % TEBS]; }
 static void *tramp_of(unsigned n) { return (void *)(uintptr_t)(0x9000000 + n * 16); }
 static void set_state(unsigned n, unsigned char s) { __atomic_store_n(&thread_state[n], s, __ATOMIC_RELEASE); }
+static void set_run(unsigned n, unsigned char state) { __atomic_store_n(&thread_run[n], state, __ATOMIC_RELEASE); }
 static void reset(void)
 {
     memset(ios_thread_registry, 0, sizeof(ios_thread_registry));
     ios_thread_count = 0;
     memset(thread_state, 0, sizeof(thread_state));
+    memset(thread_run, 0, sizeof(thread_run));
+    memset(thread_suspended, 0, sizeof(thread_suspended));
+    memset(thread_terminate_fail, 0, sizeof(thread_terminate_fail));
     memset(teb_pool, 0, sizeof(teb_pool));
     full_lines = reuse_lines = replace_lines = 0;
+    terminate_calls = suspend_calls = resume_calls = 0;
 }
 static int entry_of(thread_t port)
 {
@@ -240,6 +290,59 @@ static void edges(void)
         for (k = 20; k < 23; k++) assert(new_thread(next++) == (int)k);
     }
 
+    /* ending a dead window's workers clears their entries before reuse; a
+     * refused query leaves the entry so range_busy still refuses the slot */
+    {
+        uintptr_t base = teb_of(30), size = (uintptr_t)teb_of(33) - base;
+        unsigned t0 = terminate_calls, s0 = suspend_calls, r0 = resume_calls;
+        set_state(30, 1); set_state(31, 3); set_state(32, 1);
+        assert(ios_thread_registry_end_range(base, size) == 2);
+        assert(terminate_calls - t0 == 2 && suspend_calls - s0 == 2 && resume_calls == r0);
+        assert(!ios_thread_registry[30].mach_thread && !ios_thread_registry[30].teb);
+        assert(!ios_thread_registry[32].mach_thread && !ios_thread_registry[32].teb);
+        assert(ios_thread_registry[31].mach_thread == port_of(31) &&
+               ios_thread_registry[31].teb == teb_of(31));
+        assert(ios_thread_registry_range_busy(base, size));
+        set_state(31, 2);
+        assert(!ios_thread_registry_range_busy(base, size));
+        assert(ios_thread_registry_end_range(base, size) == 0);
+        assert(!ios_thread_registry[31].mach_thread && !ios_thread_registry[31].teb);
+    }
+
+    /* a running worker or one carrying a FEX/ntdll lock stamp is not ended; a
+     * failed lock check resumes it, and a refused terminate stays suspended */
+    {
+        uintptr_t base = teb_of(40), size = (uintptr_t)teb_of(47) - base;
+        unsigned t0, s0, r0, k;
+        set_run(40, TH_STATE_RUNNING);
+        *(uint64_t *)(teb_of(41) + 0x16f8) = 0x7123450000;   /* FEX shared lock */
+        *(uint64_t *)(teb_of(42) + 0x16c8) = 1;              /* ntdll section */
+        *(uint64_t *)(teb_of(43) + 0x16e8) = 0x7123470000;   /* FEX write lock */
+        *(uint32_t *)(teb_of(44) + 0x16f0) = 1;              /* FEX shared depth */
+        *(uint64_t *)(teb_of(45) + 0x1700) = 1;              /* NotifyReadFile */
+        thread_terminate_fail[46] = 1;
+        t0 = terminate_calls; s0 = suspend_calls; r0 = resume_calls;
+        assert(ios_thread_registry_end_range(base, size) == 0);
+        assert(terminate_calls == t0 && suspend_calls - s0 == 6 && resume_calls - r0 == 5);
+        assert(thread_suspended[46]);
+        for (k = 40; k <= 46; k++) assert(ios_thread_registry[k].mach_thread == port_of(k));
+        assert(ios_thread_registry_range_busy(base, size));
+        set_run(40, TH_STATE_WAITING);
+        *(uint64_t *)(teb_of(41) + 0x16f8) = 0;
+        *(uint64_t *)(teb_of(42) + 0x16c8) = 0;
+        *(uint64_t *)(teb_of(43) + 0x16e8) = 0;
+        *(uint32_t *)(teb_of(44) + 0x16f0) = 0;
+        *(uint64_t *)(teb_of(45) + 0x1700) = 0;
+        thread_terminate_fail[46] = 0;
+        t0 = terminate_calls; s0 = suspend_calls; r0 = resume_calls;
+        assert(thread_suspended[46]);
+        assert(ios_thread_registry_end_range(base, size) == 7);
+        assert(terminate_calls - t0 == 7 && suspend_calls - s0 == 6 && resume_calls == r0);
+        for (k = 40; k <= 46; k++)
+            assert(!ios_thread_registry[k].mach_thread && !ios_thread_registry[k].teb);
+        assert(!ios_thread_registry_range_busy(base, size));
+    }
+
     /* the same port again is replaced in place, as before */
     {
         unsigned count = ios_thread_registry_count();
@@ -249,10 +352,12 @@ static void edges(void)
         assert(ios_thread_registry[100].teb == teb_of(101));
     }
     for (n = 1; n < IOS_MAX_WINE_THREADS; n++)
-        if (n != 5 && n != 7 && n != 9 && n != 11 && (n < 20 || n > 22))
+        if (n != 5 && n != 7 && n != 9 && n != 11 && (n < 20 || n > 22) && (n < 30 || n > 32) &&
+            (n < 40 || n > 46))
             assert(ios_thread_registry[n].mach_thread == port_of(n));
     printf("PASS: a registry of live threads refuses and displaces none; entry 0, a stamped exited "
-           "thread's entry and an unanswerable query are kept; exited and purged entries are reused\n");
+           "thread's entry and an unanswerable query are kept; exited and purged entries are reused; "
+           "only parked lock-free workers are ended before slot reuse\n");
 }
 
 /* concurrent registrations never take the same entry */

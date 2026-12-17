@@ -18,6 +18,8 @@ assert source.index('static BYTE get_page_vprot(') < start < source.index(call)
 site = source[source.index(call) - 120:source.index(call) + 230]
 assert '#ifdef WINE_IOS' in site and 'got mem with map_free_area' in site
 assert 'get_page_vprot( (void *)p )' in body
+assert 'ios_fex_host_request( req_lo, req_hi )' in body
+assert 'published_arena=%p..%p' in body
 for mutation in ('mprotect(', 'munmap(', 'VirtualFree(', 'malloc(', 'calloc(', 'mach_vm_read', '->base['):
     assert mutation not in body
 
@@ -44,20 +46,29 @@ assert 'freed %u FEX host view(s)' in teardown
 fex_views = source[source.index('static unsigned ios_fex_reclaim_dead_views( void *dead_peb, size_t *bytes_out )\n{'):]
 fex_views = fex_views[:fex_views.index('\n}\n') + 2]
 assert 'view->ios_owner != dead_peb' in fex_views and 'delete_view( batch[i] );' in fex_views
+host_fn = source[source.index('static int ios_fex_host_request('):]
+host_fn = host_fn[:host_fn.index('\n}\n') + 2]
 assert 'return fex_deleted;' in fex_views
 reclaim = source[source.index('static int ios_wow_reclaim_dead_windows('):]
 reclaim = reclaim[:reclaim.index('\n}\n')]
 assert 'ios_proc_socket_release( dead_peb )' in reclaim
 assert 'return reclaimed;' in reclaim
 assert 'ios_proc_socket_dead( candidate_peb )' in reclaim
-assert 'parked dead slot is quiescent' in reclaim
-assert 'ios_thread_registry_range_quiescent( base, IOS_WOW_WINDOW_SIZE )' in reclaim
+assert 'ios_thread_registry_end_range( base, IOS_WOW_WINDOW_SIZE )' in reclaim
+assert 'ended %d parked worker thread(s)' in reclaim
 signal_source = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
-assert 'int ios_thread_registry_range_quiescent( uintptr_t base, uintptr_t size )' in signal_source
-assert 'info.run_state == TH_STATE_RUNNING' in signal_source
+assert 'int ios_thread_registry_end_range( uintptr_t base, uintptr_t size )' in signal_source
+assert 'thread_terminate( port )' in signal_source
+assert 'ios_teb_lock_free( refs[i].teb )' in signal_source
+assert 'thread_resume( port )' in signal_source
+assert 'TH_STATE_STOPPED' in signal_source
 server_source = (root / 'build/ntdll-unix/server_ios.c').read_text()
 assert 'ios_master_fd_closed( int fd )' in server_source
 assert 'POLLHUP | POLLERR | POLLNVAL' in server_source
+assert 'ios_section_stamp_teb' in server_source
+assert source.count('mutex_lock( &virtual_mutex )') == 5 == source.count('ios_lock_stamp_enter()') == source.count('ios_lock_stamp_leave( lock_stamp )')
+assert 'uintptr_t ios_lock_stamp_enter( void )' in server_source
+assert 'void ios_lock_stamp_leave( uintptr_t previous )' in server_source
 assert 'int ios_proc_socket_dead( void *peb )' in server_source
 assert 'void ios_proc_socket_release( void *peb )' in server_source
 assert 'ios_cleanup_terminated_process( peb, fd, child_slot )' in server_source
@@ -198,12 +209,13 @@ static ULONG_PTR ios_fex_arena_base_unix, ios_fex_arena_end_unix;
 static size_t page_size = 4096;
 static struct { uintptr_t lo, hi; } committed_ranges[4];
 static unsigned nranges, reads;
+static uintptr_t prot_lo, prot_hi;
 static char output[32768];
 static size_t length;
 static BYTE get_page_vprot(const void *p)
 {
     uintptr_t a = (uintptr_t)p;
-    assert(a >= ios_fex_arena_base_unix && a < ios_fex_arena_end_unix);
+    assert(a >= prot_lo && a < prot_hi);
     reads++;
     for (unsigned i = 0; i < nranges; ++i)
         if (a >= committed_ranges[i].lo && a < committed_ranges[i].hi) return VPROT_COMMITTED;
@@ -220,6 +232,9 @@ static int capture(int fd, const char *format, ...)
     length += (size_t)n;
     return n;
 }
+#define dprintf(...) 0
+''' + host_fn + r'''
+#undef dprintf
 #define dprintf capture
 ''' + body + r'''
 #undef dprintf
@@ -239,10 +254,12 @@ int main(int argc, char **argv)
     assert(argc == 2);
     unsigned which = (unsigned)strtoul(argv[1], NULL, 10);
     uintptr_t lo = 0x7d00000000ULL, hi = lo + 0x10000;
-    size_t mask = 0x3fff;
+    uintptr_t call_lo, call_hi;
+    size_t mask = 0x3fff, call_mask;
     if (which == 3) hi = lo + 0x400000;
     ios_fex_arena_base_unix = lo;
     ios_fex_arena_end_unix = hi;
+    prot_lo = lo; prot_hi = hi;
     /* Rejected calls must neither read protections nor consume the cap. */
     ios_fex_arena_census((void *)(lo - 1), (void *)hi, 4096, mask);
     ios_fex_arena_census((void *)lo, (void *)(hi + 1), 4096, mask);
@@ -277,11 +294,23 @@ int main(int argc, char **argv)
     } else if (which == 5) { view(lo - 0x1000, SIZE_MAX, 3); }
     else if (which == 6) { mask = SIZE_MAX; }
     else if (which == 7) { lo += 0x8000; } /* caller subrange, arena stays whole */
-    ios_fex_arena_census((void *)lo, (void *)hi, 4096, mask);
+    else if (which == 8) {
+        /* WOW64 asks for the whole 12 GB band while the published arena is
+         * the 8 GB middle part; the census must cover the whole request. */
+        ios_fex_arena_base_unix = 0xc59000000ULL;
+        ios_fex_arena_end_unix = 0xe59000000ULL;
+        prot_lo = 0xc00000000ULL; prot_hi = 0xf00000000ULL;
+        view(0xc59000000ULL, 0x1000000, 3);
+        commit(0xc59000000ULL, 0xc5a000000ULL);
+        view(0xd59000000ULL, 0x8000000, 0x23);
+    }
+    call_lo = lo; call_hi = hi; call_mask = mask;
+    if (which == 8) { call_lo = 0xc00000000ULL; call_hi = 0xf00000000ULL; call_mask = 0xffffff; }
+    ios_fex_arena_census((void *)call_lo, (void *)call_hi, 4096, call_mask);
     assert(length && strstr(output, "(virtual bytes, not residency)"));
     unsigned read_count = reads;
     size_t saved = length;
-    ios_fex_arena_census((void *)lo, (void *)hi, 8192, mask);
+    ios_fex_arena_census((void *)call_lo, (void *)call_hi, 8192, call_mask);
     assert(length == saved && reads == read_count);
     unsigned lines = 0;
     for (size_t i = 0; i < length; ++i) lines += output[i] == '\n';
@@ -299,6 +328,7 @@ expected = [
     dict(views=1, covered=0x10000, free=0, committed=0, overlap=0, holes=0, maxgap=0, max_aligned_gap=0),
     dict(views=0, covered=0, free=0x10000, committed=0, overlap=0, holes=1, maxgap=0x10000, max_aligned_gap=0),
     dict(views=0, covered=0, free=0x10000, committed=0, overlap=0, holes=1, maxgap=0x10000, max_aligned_gap=0x10000),
+    dict(views=2, covered=0x9000000, free=0x2f7000000, committed=0x1000000, overlap=0, holes=3, maxgap=0x19f000000, max_aligned_gap=0x19f000000),
 ]
 with tempfile.TemporaryDirectory(prefix='fex-arena-census-') as temp:
     temp = Path(temp)
@@ -321,4 +351,7 @@ with tempfile.TemporaryDirectory(prefix='fex-arena-census-') as temp:
         if case == 7:
             m = re.search(r'failed_range=0x?([0-9a-fA-F]+)\.\.0x?([0-9a-fA-F]+)', summary)
             assert m and int(m.group(1), 16) == 0x7d00008000 and int(m.group(2), 16) == 0x7d00010000, summary
+        if case == 8:
+            assert re.search(r'live arena=(?:0x)?0*c00000000\.\.(?:0x)?0*f00000000', result), result
+            assert re.search(r'published_arena=(?:0x)?0*c59000000\.\.(?:0x)?0*e59000000', result), result
 print('PASS: live census clipping, committed accounting, alignment, overlaps, overflow, bucket/output cap and failure-only integration')

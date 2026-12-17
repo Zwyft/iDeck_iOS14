@@ -694,26 +694,136 @@ int ios_thread_registry_range_busy( uintptr_t base, uintptr_t size )
     return 0;
 }
 
-/* TRUE when every live registry thread in the range is asleep.  A dead
- * process's parked workers are WAITING/UNINTERRUPTIBLE; a RUNNING thread may
- * still be executing FEX code that owns views, so keep those views mapped
- * for now.  A port that refuses thread_info is already gone. */
-int ios_thread_registry_range_quiescent( uintptr_t base, uintptr_t size )
+/* TRUE when a parked worker carries no FEX lock stamp and no shared ntdll
+ * uninterrupted-section stamp.  thread_terminate kills without running
+ * cleanup, so ending a thread that holds one of these leaves that lock held
+ * for dead-window teardown and later work in other pseudo-processes.  TEB
+ * slots [2]..[9]: [2] +0x16c8 shared ntdll section/mutex depth,
+ * [3] +0x16d0 unpublished compile depth, [4]/[5] rpmalloc breadcrumbs (not
+ * locks), [6] +0x16e8 CodeBufferWriteMutex, [7] +0x16f0 WPM shared depth,
+ * [8] +0x16f8 WPM shared mutex, [9] +0x1700 NotifyReadFile exclusive holds.
+ * A failed read counts as held. */
+static int ios_teb_lock_free( uintptr_t teb )
 {
-    int count = ios_thread_registry_count(), i;
+    uint64_t stamps[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    mach_vm_size_t got = 0;
 
-    for (i = 0; i < count; i++)
+    if (!teb) return 0;
+    if (mach_vm_read_overwrite( mach_task_self(), (mach_vm_address_t)(teb + 0x16c8),
+                                sizeof(stamps), (mach_vm_address_t)stamps, &got ) != KERN_SUCCESS ||
+        got != sizeof(stamps)) return 0;
+    return !(stamps[0] || stamps[1] || stamps[4] || stamps[5] || stamps[6] || stamps[7]);
+}
+
+/* End every live thread whose TEB lies in [base, base+size), before the
+ * caller turns that range into PROT_NONE and reuses it.  A dead
+ * pseudo-process's parked workers cannot be joined and would later wake into
+ * the replaced range and fault; thread_terminate ends them.  Only a worker
+ * that is blocked in a kernel wait and holds no FEX or ntdll lock stamp is
+ * ended: a running worker, or one holding such a lock, stays alive and keeps
+ * its entry so range_busy still refuses slot reuse.  A worker whose terminate
+ * fails stays suspended so it cannot wake into the slot; a later call retries
+ * it in TH_STATE_STOPPED without taking a second suspend.  Returns the number
+ * of threads ended. */
+int ios_thread_registry_end_range( uintptr_t base, uintptr_t size )
+{
+    struct thread_ref { unsigned idx; thread_t port; uintptr_t teb; };
+    struct thread_ref refs[IOS_MAX_WINE_THREADS];
+    int count, ended = 0, n = 0, i, clear;
+
+    pthread_mutex_lock( &ios_thread_registry_lock );
+    count = ios_thread_registry_count();
+    for (i = 0; i < count && n < IOS_MAX_WINE_THREADS; i++)
     {
         uintptr_t teb = ios_thread_registry[i].teb;
         thread_t port = ios_thread_registry[i].mach_thread;
+
+        if (!teb || teb < base || teb - base >= size) continue;
+        refs[n].idx  = (unsigned)i;
+        refs[n].port = port;
+        refs[n].teb  = teb;
+        n++;
+    }
+    pthread_mutex_unlock( &ios_thread_registry_lock );
+
+    for (i = 0; i < n; i++)
+    {
+        thread_t port = refs[i].port;
         struct thread_basic_info info;
         mach_msg_type_number_t length = THREAD_BASIC_INFO_COUNT;
 
-        if (!port || !teb || teb < base || teb - base >= size) continue;
-        if (thread_info( port, THREAD_BASIC_INFO, (thread_info_t)&info, &length ) == KERN_SUCCESS &&
-            info.run_state == TH_STATE_RUNNING) return 0;
+        if (!port || ios_thread_port_gone( port ))
+            clear = 1;
+        else
+        {
+            int parked = 0, stopped = 0, safe = 0;
+
+            /* Hold the registry lock while ending: a worker cannot sit
+             * inside ios_thread_registry_add/reclaim when it is terminated,
+             * and no other thread reuses its entry before it is cleared. */
+            pthread_mutex_lock( &ios_thread_registry_lock );
+            if (ios_thread_registry[refs[i].idx].mach_thread != port ||
+                ios_thread_registry[refs[i].idx].teb != refs[i].teb)
+            {
+                pthread_mutex_unlock( &ios_thread_registry_lock );
+                continue;
+            }
+            if (thread_info( port, THREAD_BASIC_INFO, (thread_info_t)&info, &length ) == KERN_SUCCESS)
+            {
+                if (info.run_state == TH_STATE_WAITING || info.run_state == TH_STATE_UNINTERRUPTIBLE)
+                    parked = 1;
+                else if (info.run_state == TH_STATE_STOPPED)
+                    stopped = 1;
+            }
+            /* Suspend before the lock check: this pins the worker while the
+             * TEB is inspected and closes the wake-up race for the state
+             * check.  A worker already STOPPED (left suspended when an
+             * earlier terminate failed) is checked again and retried without
+             * a second suspend.  If it holds a lock, resume a waiting worker
+             * instead of killing the holder; a stopped one stays stopped. */
+            if (stopped || (parked && thread_suspend( port ) == KERN_SUCCESS))
+            {
+                safe = ios_teb_lock_free( refs[i].teb );
+                if (safe)
+                {
+                    if (thread_terminate( port ) == KERN_SUCCESS)
+                    {
+                        ended++;
+                        clear = 1;
+                    }
+                    else clear = 0;   /* keep the safe worker suspended and busy */
+                }
+                else
+                {
+                    if (!stopped) thread_resume( port );
+                    clear = 0;
+                }
+            }
+            else clear = 0;
+            if (clear && ios_thread_registry[refs[i].idx].mach_thread == port &&
+                ios_thread_registry[refs[i].idx].teb == refs[i].teb)
+            {
+                ios_thread_registry[refs[i].idx].mach_thread = 0;
+                __sync_synchronize();
+                ios_thread_registry[refs[i].idx].teb = 0;
+                ios_thread_registry[refs[i].idx].trampoline = NULL;
+            }
+            pthread_mutex_unlock( &ios_thread_registry_lock );
+            continue;
+        }
+
+        pthread_mutex_lock( &ios_thread_registry_lock );
+        if (ios_thread_registry[refs[i].idx].mach_thread == port &&
+            ios_thread_registry[refs[i].idx].teb == refs[i].teb)
+        {
+            ios_thread_registry[refs[i].idx].mach_thread = 0;
+            __sync_synchronize();
+            ios_thread_registry[refs[i].idx].teb = 0;
+            ios_thread_registry[refs[i].idx].trampoline = NULL;
+        }
+        pthread_mutex_unlock( &ios_thread_registry_lock );
     }
-    return 1;
+    return ended;
 }
 
 /* An entry a full registry may give to a new thread: one its guest window's

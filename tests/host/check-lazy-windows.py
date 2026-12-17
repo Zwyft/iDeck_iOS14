@@ -152,7 +152,7 @@ static void *ios_jit_current_peb( void ) { return fake_current_peb; }
 """ + block + r"""
 static int teardowns;
 static int range_busy;
-static int range_quiescent = 1;
+static int range_end_fails;
 static int socket_dead, proc_releases, server_dead_mode, bind_on_release;
 static uintptr_t next_teb = 0x1000;
 static int reuse_busy;
@@ -175,7 +175,11 @@ static ULONG_PTR ldr_parent_val, ldr_child_val, ldr_parent_lookup, ldr_child_loo
 static ULONG_PTR ldr_child_start;
 static NTSTATUS ldr_child_status;
 int ios_thread_registry_range_busy( uintptr_t base, uintptr_t size ) { (void)base; (void)size; return range_busy; }
-int ios_thread_registry_range_quiescent( uintptr_t base, uintptr_t size ) { (void)base; (void)size; return range_quiescent; }
+int ios_thread_registry_end_range( uintptr_t base, uintptr_t size ) {
+    (void)base; (void)size;
+    if (!range_busy || range_end_fails) return 0;
+    range_busy = 0; return 1;
+}
 int ios_proc_socket_dead( void *peb ) { (void)peb; return socket_dead; }
 void ios_proc_socket_release( void *peb ) { if (peb) proc_releases++; }
 static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned guard_owned )
@@ -294,6 +298,7 @@ static void *proc( void *arg ) {                /* one 32-bit pseudo-process boo
             ios_wow_window_bind( (void *)0x12345000 );
             fake_current_peb = (void *)0x12345000;
             ios_wow_window_release_terminated( (void *)0x12345000 );
+            range_busy = 1;                         /* the next dead window has parked workers */
         } else ios_wow_window_release_current();
     }
     pthread_mutex_lock( &gate ); done = 1; pthread_cond_broadcast( &cond );
@@ -344,7 +349,7 @@ int main( int argc, char **argv ) {
         ULONG_PTR first;
         int before;
         range_busy = 1;
-        range_quiescent = 0;                            /* a worker is still running */
+        range_end_fails = 1;                            /* the worker cannot be ended */
         run_proc( 1 );                                  /* reserve, then release: dead but busy */
         first = last_base;
         before = mmap_calls;
@@ -362,10 +367,10 @@ int main( int argc, char **argv ) {
         base = last_base;
         socket_dead = 1;
         range_busy = 1;
-        range_quiescent = 0;
+        range_end_fails = 1;   /* first try cannot end the worker: slot is kept */
         r1 = ios_wow_reclaim_dead_windows();
         p1 = proc_releases; t1 = teardowns;
-        range_quiescent = 1;
+        range_end_fails = 0;   /* second try ends the worker before teardown */
         r2 = ios_wow_reclaim_dead_windows();
         p2 = proc_releases; t2 = teardowns;
         run_proc( 0 );
@@ -378,7 +383,6 @@ int main( int argc, char **argv ) {
         int i, diff = 0, last_reclaimed;
         ULONG_PTR first = 0;
         range_busy = 1;
-        range_quiescent = 1;
         bind_on_release = 1;
         for (i = 0; i < 9; i++) {
             run_proc( 1 );
@@ -402,7 +406,7 @@ int main( int argc, char **argv ) {
     if (!strcmp( mode, "dead-owner" )) {
         dead_owner = 1;
         range_busy = 1;
-        range_quiescent = 0;
+        range_end_fails = 1;
         run_proc( 0 );
         run_proc( 0 );
         printf( "dead-owner first=%llx after_release=%llx second=%llx\n",
@@ -644,15 +648,15 @@ with tempfile.TemporaryDirectory() as t:
     assert m.group(5) == "1" and m.group(6) == "1" and m.group(7) == "1", out + err
     assert m.group(8) == m.group(1), out + err
     assert "server closed its master socket" in err and "kept dead slot" in err, err
-    assert "parked dead slot is quiescent" in err, err
-    print("PASS: a server-terminated live window is released; at quiescence it tears down, releases its proc socket and window slot, and the slot is reused")
+    assert "ended 1 parked worker thread(s)" in err, err
+    print("PASS: a server-terminated live window is released; its parked workers are ended before teardown, releases its proc socket and window slot, and the slot is reused")
 
     out, err = run(exe, "parked-registry", TABLET)
     m = re.search(r"parked-registry base=(\w+) diff=(\d+) teardowns=(\d+) proc_releases=(\d+) reclaimed=(\d+) status=(\w+)\n", out)
     assert m and m.group(2) == "0" and m.group(3) == "9" and m.group(4) == "9" and m.group(5) == "1" and m.group(6) == "0", out + err
     assert "registry full" not in err, err
-    assert err.count("parked dead slot is quiescent") == 9, err
-    print("PASS: nine parked dead windows with quiescent workers each release their slot instead of exhausting the registry")
+    assert err.count("ended 1 parked worker thread(s)") == 9, err
+    print("PASS: nine parked dead windows with parked workers each end their workers and release their slot instead of exhausting the registry")
 
     out, err = run(exe, "reuse-busy", TABLET)
     m = re.search(r"reuse-busy first=(\w+) second_status=0 second=(\w+) new_mappings=1\n", out)

@@ -225,7 +225,7 @@ static int ios_master_fd_closed( int fd )
 
     if (fd < 0) return 0;
     pfd.fd = fd;
-    pfd.events = 0;
+    pfd.events = POLLIN;   /* Darwin reports POLLHUP/POLLNVAL only for a requested event */
     pfd.revents = 0;
     return poll( &pfd, 1, 0 ) > 0 && (pfd.revents & (POLLHUP | POLLERR | POLLNVAL));
 }
@@ -674,6 +674,46 @@ static inline uintptr_t ios_section_state(void)
 static inline void ios_section_set_state( uintptr_t state )
 {
     if (ios_section_key_ready) pthread_setspecific( ios_section_key, (void *)state );
+}
+
+/* Publish the section depth in the TEB's unused Instrumentation[2] slot
+ * (+0x16c8).  A dead pseudo-process's parked worker can be ended only when
+ * this is zero: inside a section it may hold virtual_mutex or fd_cache_mutex,
+ * and thread_terminate runs no cleanup to release either lock.  The caller
+ * sets the depth before locking and clears it after unlocking, so a reader
+ * never sees zero while the thread holds the mutex. */
+static inline void ios_section_stamp_teb( uintptr_t state )
+{
+    uintptr_t teb = (uintptr_t)NtCurrentTeb();
+
+    if (!teb) return;
+    *(volatile uintptr_t *)(teb + 0x16c8) = state & IOS_SECTION_DEPTH;
+    __sync_synchronize();
+}
+
+/* Direct virtual_mutex sites outside server_enter_uninterrupted_section()
+ * (signal/exception handlers) use the same TEB stamp.  Keep the outer depth
+ * so nesting inside a section or another stamped lock restores it correctly;
+ * the stamp is set before mutex_lock and restored after mutex_unlock. */
+uintptr_t ios_lock_stamp_enter( void )
+{
+    uintptr_t teb = (uintptr_t)NtCurrentTeb();
+    uintptr_t previous = 0;
+
+    if (!teb) return 0;
+    previous = *(volatile uintptr_t *)(teb + 0x16c8) & IOS_SECTION_DEPTH;
+    *(volatile uintptr_t *)(teb + 0x16c8) = previous + 1;
+    __sync_synchronize();
+    return previous;
+}
+
+void ios_lock_stamp_leave( uintptr_t previous )
+{
+    uintptr_t teb = (uintptr_t)NtCurrentTeb();
+
+    if (!teb) return;
+    *(volatile uintptr_t *)(teb + 0x16c8) = previous & IOS_SECTION_DEPTH;
+    __sync_synchronize();
 }
 
 /* A dead pipe on the current thread. TRUE: fail the request, the thread exits when
@@ -3155,6 +3195,9 @@ NTSTATUS unixcall_wine_server_call( void *args )
 void server_enter_uninterrupted_section( pthread_mutex_t *mutex, sigset_t *sigset )
 {
     pthread_sigmask( SIG_BLOCK, &server_block_set, sigset );
+#ifdef WINE_IOS
+    ios_section_stamp_teb( ios_section_state() + 1 );   /* before lock: conservative */
+#endif
     mutex_lock( mutex );
 #ifdef WINE_IOS
     ios_section_set_state( ios_section_state() + 1 );
@@ -3175,6 +3218,7 @@ void server_leave_uninterrupted_section( pthread_mutex_t *mutex, sigset_t *sigse
     mutex_unlock( mutex );
     pthread_sigmask( SIG_SETMASK, sigset, NULL );
 #ifdef WINE_IOS
+    ios_section_stamp_teb( state );   /* clear only after unlocking */
     /* a request inside the section found this thread killed: exit now that it is out */
     if (state == IOS_SECTION_ABORT)
     {

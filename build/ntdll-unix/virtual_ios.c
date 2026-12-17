@@ -7579,6 +7579,10 @@ static const BYTE VIRTUAL_Win32Flags[16] =
 
 static struct wine_rb_tree views_tree;
 static pthread_mutex_t virtual_mutex;
+#ifdef WINE_IOS
+extern uintptr_t ios_lock_stamp_enter( void );
+extern void ios_lock_stamp_leave( uintptr_t previous );
+#endif
 
 static const UINT page_shift = 12;
 static const UINT_PTR page_mask = 0xfff;
@@ -11328,24 +11332,27 @@ static int ios_wow_reclaim_dead_windows(void)
          * reserved.  MADEIRA_WOW_LIVE_WINDOW_GUARD=0 disables the check. */
         {
             extern int ios_thread_registry_range_busy( uintptr_t base, uintptr_t size );
-            extern int ios_thread_registry_range_quiescent( uintptr_t base, uintptr_t size );
+            extern int ios_thread_registry_end_range( uintptr_t base, uintptr_t size );
             const char *env = getenv( "MADEIRA_WOW_LIVE_WINDOW_GUARD" );
             if ((!env || strcmp( env, "0" )) &&
                 ios_thread_registry_range_busy( base, IOS_WOW_WINDOW_SIZE ))
             {
-                if (!ios_thread_registry_range_quiescent( base, IOS_WOW_WINDOW_SIZE ))
+                int ended = ios_thread_registry_end_range( base, IOS_WOW_WINDOW_SIZE );
+
+                if (ios_thread_registry_range_busy( base, IOS_WOW_WINDOW_SIZE ))
                 {
-                    dprintf( 2, "[wow-window] B=%p: kept dead slot (owner peb=%p exited); a worker "
-                                "thread is still running in its window (MADEIRA_WOW_LIVE_WINDOW_GUARD=0 "
-                                "disables the check)\n", (void *)base, dead_peb );
+                    dprintf( 2, "[wow-window] B=%p: kept dead slot (owner peb=%p exited); %d worker(s) "
+                                "ended, but a worker thread is still alive in its window "
+                                "(MADEIRA_WOW_LIVE_WINDOW_GUARD=0 disables the check)\n",
+                             (void *)base, dead_peb, ended );
                     pthread_mutex_lock( &ios_wow_mutex );
                     ios_wow_windows[i].dead = 1;
                     pthread_mutex_unlock( &ios_wow_mutex );
                     continue;
                 }
-                dprintf( 2, "[wow-window] B=%p (owner peb=%p): parked dead slot is quiescent; "
+                dprintf( 2, "[wow-window] B=%p (owner peb=%p): ended %d parked worker thread(s); "
                             "reclaiming proc socket, master fd, fd cache and window slot\n",
-                         (void *)base, dead_peb );
+                         (void *)base, dead_peb, ended );
             }
         }
 
@@ -13078,14 +13085,28 @@ static void ios_fex_arena_census( void *start, void *end, size_t request, size_t
 {
     struct fex_va_bucket { size_t size, bytes, committed; unsigned flags, views; } buckets[32] = {{0}};
     struct file_view *view;
-    ULONG_PTR lo = ios_fex_arena_base_unix, hi = ios_fex_arena_end_unix, cursor;
+    ULONG_PTR arena_lo = ios_fex_arena_base_unix, arena_hi = ios_fex_arena_end_unix;
+    ULONG_PTR req_lo = (ULONG_PTR)start, req_hi = (ULONG_PTR)end, lo, hi, cursor;
     size_t covered = 0, committed = 0, overlap = 0, biggest = 0, aligned_biggest = 0;
     size_t other_bytes = 0, other_committed = 0;
     unsigned nviews = 0, holes = 0, used = 0, other_views = 0, i, j;
     static unsigned printed;
 
-    if (printed || !lo || hi <= lo || (ULONG_PTR)start < lo || (ULONG_PTR)end > hi ||
-        (ULONG_PTR)start >= (ULONG_PTR)end || !page_size) return;
+    if (printed || !arena_lo || arena_hi <= arena_lo || req_lo >= req_hi || !page_size) return;
+    if (req_lo >= arena_lo && req_hi <= arena_hi)
+    {
+        lo = arena_lo;
+        hi = arena_hi;
+    }
+    else if (ios_fex_host_request( req_lo, req_hi ))
+    {
+        /* The WOW64 FEX request is the whole 12 GB band while the published
+         * arena is 8 GB inside it.  Census the requested band so the trace
+         * sees the views and gaps above and below the published arena. */
+        lo = req_lo;
+        hi = req_hi;
+    }
+    else return;
     printed = 1;
     cursor = lo;
     WINE_RB_FOR_EACH_ENTRY( view, &views_tree, struct file_view, entry )
@@ -13160,10 +13181,12 @@ static void ios_fex_arena_census( void *start, void *end, size_t request, size_t
             if (aligned < hi && hi - aligned > aligned_biggest) aligned_biggest = hi - aligned;
         }
     }
-    dprintf( 2, "[fex-va] live arena=%p..%p failed_range=%p..%p request=0x%llx align_mask=0x%llx "
-                "views=%u covered=0x%llx free=0x%llx committed=0x%llx overlap=0x%llx "
-                "holes=%u maxgap=0x%llx max_aligned_gap=0x%llx (virtual bytes, not residency)\n",
-             (void *)lo, (void *)hi, start, end, (unsigned long long)request, (unsigned long long)align_mask,
+    dprintf( 2, "[fex-va] live arena=%p..%p published_arena=%p..%p failed_range=%p..%p "
+                "request=0x%llx align_mask=0x%llx views=%u covered=0x%llx free=0x%llx "
+                "committed=0x%llx overlap=0x%llx holes=%u maxgap=0x%llx "
+                "max_aligned_gap=0x%llx (virtual bytes, not residency)\n",
+             (void *)lo, (void *)hi, (void *)arena_lo, (void *)arena_hi, start, end,
+             (unsigned long long)request, (unsigned long long)align_mask,
              nviews, (unsigned long long)covered, (unsigned long long)(hi - lo - covered),
              (unsigned long long)committed, (unsigned long long)overlap, holes,
              (unsigned long long)biggest, (unsigned long long)aligned_biggest );
@@ -13201,15 +13224,26 @@ static void ios_fex_arena_headroom( void *start, void *end )
     static int on = -1;
     const ULONG_PTR align_mask = 0x3fffff;  /* rpmalloc's 4 MB medium pages, what failed */
     struct file_view *view;
-    ULONG_PTR lo = ios_fex_arena_base_unix, hi = ios_fex_arena_end_unix, cursor;
+    ULONG_PTR arena_lo = ios_fex_arena_base_unix, arena_hi = ios_fex_arena_end_unix;
+    ULONG_PTR req_lo = (ULONG_PTR)start, req_hi = (ULONG_PTR)end, lo, hi, cursor;
     size_t covered = 0, biggest = 0, aligned_biggest = 0, free_bytes;
     unsigned nviews = 0, holes = 0, crossed = 0;
     struct timespec ts;
     long long now;
 
     if (on < 0) { const char *e = getenv( "MADEIRA_FEX_HEADROOM_LOG" ); on = !(e && e[0] == '0'); }  /* 0: no [fex-headroom] lines */
-    if (!on || lines >= 200 || !lo || hi <= lo) return;
-    if ((ULONG_PTR)start < lo || (ULONG_PTR)end > hi) return;
+    if (!on || lines >= 200 || !arena_lo || arena_hi <= arena_lo) return;
+    if (req_lo >= arena_lo && req_hi <= arena_hi)
+    {
+        lo = arena_lo;
+        hi = arena_hi;
+    }
+    else if (ios_fex_host_request( req_lo, req_hi ))
+    {
+        lo = req_lo;
+        hi = req_hi;
+    }
+    else return;
     clock_gettime( CLOCK_MONOTONIC, &ts );
     now = (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
     if (now < next_walk_ns) return;   /* the walk costs every view: once a second at most */
@@ -25786,7 +25820,13 @@ NTSTATUS virtual_handle_fault( EXCEPTION_RECORD *rec, void *stack )
     void *addr = (void *)rec->ExceptionInformation[1];
     char *page = ROUND_ADDR( addr, host_page_mask );
     BYTE vprot;
+#ifdef WINE_IOS
+    uintptr_t lock_stamp;
+#endif
 
+#ifdef WINE_IOS
+    lock_stamp = ios_lock_stamp_enter();
+#endif
     mutex_lock( &virtual_mutex );  /* no need for signal masking inside signal handler */
     vprot = get_host_page_vprot( page );
 
@@ -25864,6 +25904,9 @@ NTSTATUS virtual_handle_fault( EXCEPTION_RECORD *rec, void *stack )
         else set_page_vprot_bits( page, host_page_size, 0, VPROT_EXEC );
     }
     mutex_unlock( &virtual_mutex );
+#ifdef WINE_IOS
+    ios_lock_stamp_leave( lock_stamp );
+#endif
     rec->ExceptionCode = ret;
     return ret;
 }
@@ -25960,11 +26003,17 @@ void ios_dump_fault_region( void *addr )
     uintptr_t a = (uintptr_t)addr, rx = (uintptr_t)ios_jit_rx_base_global,
               rw = (uintptr_t)ios_jit_rw_base_global, sz = ios_jit_pool_size_global;
     const char *region = "unknown/foreign";
+#ifdef WINE_IOS
+    uintptr_t lock_stamp;
+#endif
 
     {
         static unsigned long fr_storm;
         if (!ios_storm_gate( &fr_storm )) return;
     }
+#ifdef WINE_IOS
+    lock_stamp = ios_lock_stamp_enter();
+#endif
     mutex_lock( &virtual_mutex );
     vp_prev = get_host_page_vprot( page - host_page_size );
     vp      = get_host_page_vprot( page );
@@ -25987,6 +26036,9 @@ void ios_dump_fault_region( void *addr )
         ios_vh_dump( addr );   /* madeira-bcd */
     }
     mutex_unlock( &virtual_mutex );
+#ifdef WINE_IOS
+    ios_lock_stamp_leave( lock_stamp );
+#endif
 }
 
 
@@ -26078,6 +26130,9 @@ void *virtual_setup_exception( void *stack_ptr, size_t size, EXCEPTION_RECORD *r
     else if (stack < stack_info.limit)
     {
         char *page = ROUND_ADDR( stack, host_page_mask );
+#ifdef WINE_IOS
+        uintptr_t lock_stamp = ios_lock_stamp_enter();
+#endif
         mutex_lock( &virtual_mutex );  /* no need for signal masking inside signal handler */
         if ((get_host_page_vprot( page ) & VPROT_GUARD) && grow_thread_stack( page, &stack_info ))
         {
@@ -26085,6 +26140,9 @@ void *virtual_setup_exception( void *stack_ptr, size_t size, EXCEPTION_RECORD *r
             rec->NumberParameters = 0;
         }
         mutex_unlock( &virtual_mutex );
+#ifdef WINE_IOS
+        ios_lock_stamp_leave( lock_stamp );
+#endif
     }
 #if defined(VALGRIND_MAKE_MEM_UNDEFINED)
     VALGRIND_MAKE_MEM_UNDEFINED( stack, size );
@@ -26160,7 +26218,13 @@ NTSTATUS ios_virtual_handle_fault_for_thread( EXCEPTION_RECORD *rec, TEB *teb )
     void *addr = (void *)rec->ExceptionInformation[1];
     char *page = ROUND_ADDR( addr, host_page_mask );
     BYTE vprot;
+#ifdef WINE_IOS
+    uintptr_t lock_stamp;
+#endif
 
+#ifdef WINE_IOS
+    lock_stamp = ios_lock_stamp_enter();
+#endif
     mutex_lock( &virtual_mutex );
     vprot = get_host_page_vprot( page );
 
@@ -26207,6 +26271,9 @@ NTSTATUS ios_virtual_handle_fault_for_thread( EXCEPTION_RECORD *rec, TEB *teb )
         }
     }
     mutex_unlock( &virtual_mutex );
+#ifdef WINE_IOS
+    ios_lock_stamp_leave( lock_stamp );
+#endif
     rec->ExceptionCode = ret;
     return ret;
 }
@@ -26228,6 +26295,9 @@ void *ios_virtual_setup_exception_for_thread( void *stack_ptr, size_t size, EXCE
     if (stack < stack_info.limit)
     {
         char *page = ROUND_ADDR( stack, host_page_mask );
+#ifdef WINE_IOS
+        uintptr_t lock_stamp = ios_lock_stamp_enter();
+#endif
         mutex_lock( &virtual_mutex );
         if ((get_host_page_vprot( page ) & VPROT_GUARD) &&
             grow_thread_stack_teb( page, &stack_info, teb ))
@@ -26236,6 +26306,9 @@ void *ios_virtual_setup_exception_for_thread( void *stack_ptr, size_t size, EXCE
             rec->NumberParameters = 0;
         }
         mutex_unlock( &virtual_mutex );
+#ifdef WINE_IOS
+        ios_lock_stamp_leave( lock_stamp );
+#endif
     }
     if (!ios_range_writable( stack, size )) return NULL;
     return stack;

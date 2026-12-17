@@ -73,8 +73,15 @@ require('if (ios_defer_section_abort()) return FALSE;\n#endif\n    /* the server
         'read_reply_data: EOF outside a section still exits at once')
 require(call_unlocked.index('IOS_SECTION_ABORT') < call_unlocked.index('send_request( req )'),
         'server_call_unlocked: a killed thread sends nothing more')
-require(leave.index('mutex_unlock( mutex );') < leave.index('pthread_sigmask( SIG_SETMASK, sigset, NULL );') < leave.index('abort_thread( 0 );'),
-        'leave: unlock, restore the mask, then exit (where Linux delivers SIGQUIT)')
+require(enter.index('ios_section_stamp_teb(') < enter.index('mutex_lock( mutex );'),
+        'enter: publish the section depth before taking the mutex (conservative)')
+require(leave.index('mutex_unlock( mutex );') < leave.index('ios_section_stamp_teb( state );') < leave.index('abort_thread( 0 );'),
+        'leave: clear the TEB section stamp only after unlocking, then exit (where Linux delivers SIGQUIT)')
+require(src.count('ios_section_stamp_teb( ios_section_state() + 1 );') == 1,
+        'the TEB section stamp is set from the section depth')
+require(src.count('uintptr_t ios_lock_stamp_enter( void )') == 1 and
+        src.count('void ios_lock_stamp_leave( uintptr_t previous )') == 1,
+        'direct virtual_mutex lock paths have enter/leave TEB stamp helpers')
 require(src.count('server_enter_uninterrupted_section( &fd_cache_mutex') == 4 ==
         src.count('server_leave_uninterrupted_section( &fd_cache_mutex'),
         'the four fd_cache_mutex sections themselves are unchanged')
@@ -128,9 +135,14 @@ struct __server_request_info
 struct thread_data { int request_fd, reply_fd; };
 static __thread struct thread_data tdata;
 static struct thread_data *ntdll_get_thread_data(void) { return &tdata; }
-struct fake_teb { struct { void *UniqueProcess, *UniqueThread; } ClientId; };
+struct fake_teb { struct { void *UniqueProcess, *UniqueThread; } ClientId;
+                  unsigned char pad[0x1700]; };
 static __thread struct fake_teb fteb;
 static struct fake_teb *NtCurrentTeb(void) { return &fteb; }
+static uintptr_t teb_section_depth(void)
+{
+    return *(volatile uintptr_t *)((char *)&fteb + 0x16c8);
+}
 #ifndef HandleToULong
 #define HandleToULong(h) ((unsigned long)(unsigned long long)(h))
 #endif
@@ -185,6 +197,7 @@ struct scenario
     int req[2], rep[2], healthy[2];
     unsigned int r1, r2;
     int after_call, after_inner_leave, reached_end;
+    uintptr_t enter1_stamp, enter2_stamp, leave2_stamp, leave1_stamp;
 };
 
 static void setup( struct scenario *s, enum kill_kind kill, int sections )
@@ -216,14 +229,18 @@ static void *worker( void *arg )
     tdata.request_fd = s->req[1];
     tdata.reply_fd = s->rep[0];
     if (s->sections >= 1) server_enter_uninterrupted_section( &s->m1, &ss1 );
+    s->enter1_stamp = teb_section_depth();
     if (s->sections >= 2) server_enter_uninterrupted_section( &s->m2, &ss2 );
+    s->enter2_stamp = teb_section_depth();
     s->r1 = server_call_unlocked( &req );
     s->after_call = 1;
     if (s->kill != ALIVE) tdata.request_fd = s->healthy[1];  /* would a second request write? */
     s->r2 = server_call_unlocked( &req );
     if (s->sections >= 2) server_leave_uninterrupted_section( &s->m2, &ss2 );
+    s->leave2_stamp = teb_section_depth();
     s->after_inner_leave = 1;
     if (s->sections >= 1) server_leave_uninterrupted_section( &s->m1, &ss1 );
+    s->leave1_stamp = teb_section_depth();
     s->reached_end = 1;
     return NULL;
 }
@@ -250,6 +267,13 @@ int main( int argc, char **argv )
     sigemptyset( &server_block_set );
     sigaddset( &server_block_set, SIGQUIT );
     bad |= check( ios_section_key_ready == 1, "the pthread key exists before main" );
+    {
+        uintptr_t previous = ios_lock_stamp_enter();
+        int raised = teb_section_depth() == 1;
+        ios_lock_stamp_leave( previous );
+        bad |= check( raised && teb_section_depth() == 0,
+                      "a direct lock stamp raises the depth and restores it" );
+    }
 
     if (argc > 1 && !strcmp( argv[1], "off" ))
     {
@@ -266,6 +290,9 @@ int main( int argc, char **argv )
         exits = run( &s );
         bad |= check( !exits && s.r1 == 0x1234 && s.r2 == 0x1234 && s.reached_end,
                       i ? "live server inside a section: the reply's status, no exit" : "live server outside a section: the reply's status, no exit" );
+        bad |= check( s.enter1_stamp == (uintptr_t)i && s.enter2_stamp == (uintptr_t)i &&
+                      s.leave2_stamp == (uintptr_t)i && s.leave1_stamp == 0,
+                      "the TEB section stamp tracks the entered depth and clears on leave" );
     }
 
     setup( &s, KILLED_EPIPE, 1 );

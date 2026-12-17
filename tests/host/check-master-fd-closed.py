@@ -5,7 +5,9 @@ Compiles the production function from build/ntdll-unix/server_ios.c and tests
 it with a real AF_UNIX socketpair: an open peer is not closed, a closed peer
 gives POLLHUP, and a closed local descriptor gives POLLNVAL.  Windows' WSAPoll
 reports a closed peer as POLLIN instead of POLLHUP, so that one check is
-skipped on Windows; POSIX hosts must assert POLLHUP directly.
+skipped on Windows; POSIX hosts (Linux and Darwin) must assert POLLHUP
+directly.  Darwin also reports POLLHUP/POLLNVAL only when an event such as
+POLLIN is requested.
 """
 from pathlib import Path
 import subprocess
@@ -37,11 +39,10 @@ int main(void)
 
     assert(close(sv[1]) == 0);
     pfd.fd = sv[0];
-    pfd.events = 0;
+    pfd.events = POLLIN;   /* Darwin reports POLLHUP only for a requested event */
     pfd.revents = 0;
 #if defined(_WIN32) || defined(__MSYS__)
     /* Windows' WSAPoll only reports a closed peer through POLLIN. */
-    pfd.events = POLLIN;
     assert(poll(&pfd, 1, 0) == 1 && (pfd.revents & POLLIN));
     close(sv[0]);
     assert(ios_master_fd_closed(sv[0]) != 0);
