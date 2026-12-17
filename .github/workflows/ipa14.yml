@@ -941,6 +941,16 @@ jobs:
           # a failed build phase must be caught here (Bundle Wine Mono builds
           # this file with the mingw toolchain).
           [ -f "$APP/ideck-control.exe" ] || { echo "::error::the bundle has no ideck-control.exe"; exit 1; }
+          # Wine has no system fonts on iOS and its CoreText discovery is off;
+          # without the bundled TTFs the Steam helper recurses in font setup.
+          fonts="$APP/fonts"
+          [ -d "$fonts" ] || { echo "::error::the bundle has no fonts folder"; exit 1; }
+          count=$(find "$fonts" -name '*.ttf' | wc -l | tr -d ' ')
+          echo "bundle font count: $count"
+          [ "$count" -ge 13 ] || { echo "::error::the bundle fonts folder has fewer than 13 TTFs"; exit 1; }
+          for ttf in tahoma.ttf tahomabd.ttf ms_sans_serif.ttf; do
+            [ -f "$fonts/$ttf" ] || { echo "::error::the bundle fonts folder has no $ttf"; exit 1; }
+          done
           # iPadOS 14 has no Swift concurrency runtime: the app closes at launch
           # when CopySwiftLibs did not embed the back-deployed copy.
           [ -f "$APP/Frameworks/libswift_Concurrency.dylib" ] || { echo "::error::the bundle has no Frameworks/libswift_Concurrency.dylib"; exit 1; }
