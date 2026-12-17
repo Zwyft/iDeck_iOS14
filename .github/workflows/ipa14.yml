@@ -780,7 +780,7 @@ jobs:
     if: ${{ always() && (inputs.parts_run_id != '' || (needs.native.result == 'success' && needs.pefarm.result == 'success' && needs.dxmt.result == 'success')) }}
     # Apple silicon (macos-26): the app job now builds the full IPA on arm64.
     # Keep Intel only if arm64 fails for the host architecture itself.
-    runs-on: macos-26
+    runs-on: macos-26-intel
     env:
       PARTS_RUN: ${{ inputs.parts_run_id != '' && inputs.parts_run_id || github.run_id }}
     timeout-minutes: 120
