@@ -45,6 +45,9 @@ fi
 
 CC_FLAGS=(
     -arch arm64 -isysroot "$SDK" -miphoneos-version-min=${MADEIRA_IOS_MIN:-17.0} -O2
+    # Source files copied to obj/patch-src/server must still find the server
+    # headers first (for example server/security.h, not include/security.h).
+    -iquote "$WINE_SRC/server"
     -I"$WINE_SRC/include" -I"$WINE_SRC/include/wine"
     -I"$WINE_SRC/build-macos/include"
     -I"$BUILD_DIR" -I"$WINE_SRC/server"
